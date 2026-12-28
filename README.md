@@ -1,8 +1,8 @@
 # Haoo Cardbox（卡片盒）
 <p align="center">
-  <a href="https://github.com/Haoo-7/obsidian-haoo-cardbox/releases"><img src="https://img.shields.io/github/v/release/Haoo-7/obsidian-haoo-cardbox?label=%E7%89%88%E6%9C%AC&color=166534&labelColor=454545&style=flat" alt="版本"></a> <img src="https://img.shields.io/badge/Obsidian-1.5%2B-166534?style=flat&labelColor=454545" alt="Obsidian: 1.5+"> <img src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-%E6%A1%8C%E9%9D%A2%E7%AB%AF%E4%B8%93%E7%94%A8-166534?style=flat&labelColor=454545" alt="平台: 桌面端专用">
+  <a href="https://github.com/Haoo-7/obsidian-haoo-cardbox/releases"><img src="https://img.shields.io/github/v/release/Haoo-7/obsidian-haoo-cardbox?label=%E7%89%88%E6%9C%AC&color=047857&labelColor=454545&style=flat" alt="版本"></a> <img src="https://img.shields.io/badge/Obsidian-1.5%2B-c2410c?style=flat&labelColor=454545" alt="Obsidian: 1.5+"> <img src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-%E6%A1%8C%E9%9D%A2%E7%AB%AF%E4%B8%93%E7%94%A8-1d4ed8?style=flat&labelColor=454545" alt="平台: 桌面端专用">
   <br>
-  <img src="https://img.shields.io/badge/%E7%B3%BB%E7%BB%9F%E6%94%AF%E6%8C%81-macOS%20%7C%20Windows%20%7C%20Linux-166534?style=flat&labelColor=454545" alt="系统支持: macOS | Windows | Linux"> <img src="https://img.shields.io/badge/%E6%95%B0%E6%8D%AE%E6%A0%BC%E5%BC%8F-Markdown%20%C2%B7%20JSON%20Canvas-166534?style=flat&labelColor=454545" alt="数据格式: Markdown · JSON Canvas"> <a href="https://github.com/Haoo-7/obsidian-haoo-cardbox/blob/main/LICENSE"><img src="https://img.shields.io/badge/MIT-166534?style=flat" alt="MIT"></a>
+  <img src="https://img.shields.io/badge/%E7%B3%BB%E7%BB%9F%E6%94%AF%E6%8C%81-macOS%20%7C%20Windows%20%7C%20Linux-1d4ed8?style=flat&labelColor=454545" alt="系统支持: macOS | Windows | Linux"> <img src="https://img.shields.io/badge/%E6%95%B0%E6%8D%AE%E6%A0%BC%E5%BC%8F-Markdown%20%C2%B7%20JSON%20Canvas-0e7490?style=flat&labelColor=454545" alt="数据格式: Markdown · JSON Canvas"> <a href="https://github.com/Haoo-7/obsidian-haoo-cardbox/blob/main/LICENSE"><img src="https://img.shields.io/badge/MIT-a16207?style=flat" alt="MIT"></a>
 </p>
 
 把写好的笔记变成一张张卡片，按领域装进文件夹；摊开卡堆挑卡，放上画板亲手摆位、连线、圈画，排成一篇 MOC 的骨架。

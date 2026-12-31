@@ -58,6 +58,7 @@ export class BoardView extends TextFileView {
       piles: () => this.plugin.piles(),
       cards: () => this.plugin.cards(),
       prefix: () => this.plugin.settings.domainPrefix,
+      setFolder: (label, keep) => this.plugin.setFolder(label, keep),
       onBoard: (p) => !!this.parsed && this.canvas.has(p),
       drop: (paths, target, keepOpen) => this.addNotes(paths, target, keepOpen),
       preview: (paths, target) => this.canvas.showPreview(paths, target),
@@ -111,8 +112,6 @@ export class BoardView extends TextFileView {
       this.app.workspace.setActiveLeaf(this.leaf, { focus: true });
       this.shelf.close();
     }
-    // 首张无领域卡会让待归类文件夹出现，先为它留出完整的卡堆栏高度。
-    if (!this.plugin.piles().length) this.contentEl.removeClass("sk-no-piles");
     const added = this.canvas.addFiles(notes, target);
     if (added.length && added.length < paths.length) new Notice(`已放上 ${added.length} 张，跳过 ${paths.length - added.length} 个重复或不可用的文件。`);
     if (!added.length) new Notice("已定位到画板上的卡片。");

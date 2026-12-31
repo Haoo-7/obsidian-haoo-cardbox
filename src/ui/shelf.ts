@@ -1,15 +1,17 @@
-import { Menu, setIcon } from "obsidian";
-import { SWATCHES, domainName, inkOf } from "../core";
+import { Menu, Notice, setIcon } from "obsidian";
+import { SWATCHES, domainName, validDomain } from "../core";
 import type { Pile, Swatch, VaultNote } from "../core";
 import type { DropTarget } from "./canvas";
-import { makeCard, pose, reducedMotion } from "./card";
-import { FolderMotion, peekPose } from "./folder-motion";
+import { reducedMotion } from "./card";
+import { Folder, NewFolder, paintFolder } from "./folder";
+import { FolderMotion } from "./folder-motion";
 import { Spread, pileKey } from "./spread";
 
 export interface ShelfHost {
   piles(): Pile[];
   cards(): VaultNote[];
   prefix(): string;
+  setFolder(label: string, keep: boolean): Promise<void>;
   onBoard(path: string): boolean;
   drop(paths: string[], target?: DropTarget, keepOpen?: boolean): HTMLElement[];
   preview(paths: string[], target: DropTarget): void;
@@ -21,22 +23,14 @@ export interface ShelfHost {
   setDefaultColor(id: string): void;
 }
 
-interface Folder {
-  pile: Pile;
-  el: HTMLElement;
-  button: HTMLButtonElement;
-  back: HTMLElement;
-  front: HTMLElement;
-}
-
 export class Shelf {
   readonly layer: HTMLElement;
   readonly motion: FolderMotion;
   private bar: HTMLElement;
   private strip: HTMLElement;
+  private creator: NewFolder;
   private folders: Folder[] = [];
   private spread: Spread | null = null;
-  private sig = "";
   private highlighted?: Folder;
   private fade?: Animation;
   private holdOrder = false;
@@ -48,9 +42,12 @@ export class Shelf {
     this.motion = new FolderMotion(root, () => { if (this.needsRender) this.render(); });
     this.bar = root.createDiv({ cls: "sk-shelf" });
     this.strip = this.bar.createDiv({ cls: "sk-strip" });
+    this.creator = new NewFolder(this.strip, this);
+    this.paint();
     this.layer = root.createDiv({ cls: "sk-layer" });
     this.strip.onscroll = () => this.motion.checkAnchors();
     root.addEventListener("pointerdown", (e) => {
+      if (!this.creator.el.contains(e.target as Node)) this.creator.cancel();
       if (this.picker && !(e.target as Element).closest(".sk-shelf, .sk-organize-button, .sk-file-cards")) {
         this.cancelPick(false);
       }
@@ -87,35 +84,31 @@ export class Shelf {
     this.needsRender = this.motion.busy;
     if (this.needsRender) return;
     const piles = this.displayPiles();
-    // 只复用文件夹外观；内容始终取最新快照，改名和换标签后也能搜到。
-    const sig = JSON.stringify([this.host.prefix(), piles.map((p) => [pileKey(p), p.count, p.cards.slice(0, 3)])]);
-    if (sig !== this.sig) {
+    // 按领域复用节点。夹中的卡只移动位置，输入框和横向滚动也能留在原处。
+    const previous = new Map(this.folders.map((f) => [pileKey(f.pile), f]));
+    const changed = piles.length !== previous.size || piles.some((p, i) => previous.get(pileKey(p)) !== this.folders[i]);
+    const before = new Map<string, number>();
+    if (changed) {
       this.clearFolder();
-      this.sig = sig;
-      const scroll = this.strip.scrollLeft;
-      const before = new Map(this.folders.map((f) => [pileKey(f.pile), f.el.getBoundingClientRect().left]));
-      const restore = this.folders.find((f) => this.returnTo === f.button);
-      const focused = this.folders.find((f) => f.button === this.root.doc.activeElement);
-      this.strip.empty();
-      this.folders = piles.map((p) => this.makeFolder(p));
-      this.root.toggleClass("sk-no-piles", !piles.length);
-      if (!piles.length) {
-        const empty = this.strip.createDiv({ cls: "sk-shelf-empty" });
-        setIcon(empty.createSpan(), "folder-open");
-        empty.createSpan({ text: `添加后可归入卡堆，也可在笔记中标记 #${this.host.prefix()}城市观察` });
-      }
-      this.strip.scrollLeft = scroll;
-      this.paint();
-      this.picker?.filter();
-      for (const f of this.folders) {
-        const key = pileKey(f.pile);
-        if (restore && key === pileKey(restore.pile)) this.returnTo = f.button;
-        if (focused && key === pileKey(focused.pile)) f.button.focus({ preventScroll: true });
-      }
-      if (before.size && !this.picker) this.reposition(before);
-    } else {
-      this.folders.forEach((f, i) => { f.pile = piles[i]; });
+      for (const [key, f] of previous) before.set(key, f.el.getBoundingClientRect().left);
     }
+    const focused = this.folders.find((f) => f.button === this.root.doc.activeElement);
+    this.folders = piles.map((pile, i) => {
+      const key = pileKey(pile);
+      const folder = previous.get(key) ?? this.makeFolder(pile);
+      previous.delete(key);
+      folder.update(pile);
+      const slot = this.strip.children[i];
+      if (slot !== folder.el) this.strip.insertBefore(folder.el, slot);
+      return folder;
+    });
+    for (const f of previous.values()) f.el.remove();
+    if (focused?.button.isConnected && focused.button !== this.root.doc.activeElement) {
+      focused.button.focus({ preventScroll: true });
+    }
+    if (changed) this.paint();
+    this.picker?.filter();
+    if (before.size && !this.picker) this.reposition(before);
     this.spread?.refresh();
   }
 
@@ -129,7 +122,7 @@ export class Shelf {
       const r = positions[i];
       if (!r.width || r.right < strip.left || r.left > strip.right) return;
       if (old === undefined) {
-        el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
+        if (pile.count && !reduced) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
       } else if (old !== r.left && !reduced) {
         const dx = (old - r.left) * 190 / r.width;
         el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }],
@@ -139,40 +132,14 @@ export class Shelf {
   }
 
   private makeFolder(pile: Pile): Folder {
-    const el = this.strip.createDiv({ cls: "sk-folder" });
-    el.dataset.pile = pile.name;
-    el.toggleClass("sk-pending", !!pile.pending);
-    const back = el.createDiv({ cls: "sk-f-back" });
-    const cards = el.createDiv({ cls: "sk-f-cards", attr: { "aria-hidden": "true" } });
-    const front = el.createDiv({ cls: "sk-f-front", attr: { "aria-hidden": "true" } });
-    const rim = front.createSvg("svg", { attr: { viewBox: "0 0 190 104", "aria-hidden": "true" } });
-    rim.createSvg("path", { attr: { d: "M2 30 Q2 20 14 20 L96 20 Q107 20 113 11 L119 4 Q122 1.5 128 1.5 L176 1.5 Q188.5 1.5 188.5 14", fill: "none", stroke: "rgba(255,255,255,.28)", "stroke-width": "1" } });
-    const title = front.createSpan({ cls: "sk-f-name" });
-    if (pile.pending) setIcon(title.createSpan(), "inbox");
-    title.createSpan({ text: pile.name });
-    front.createSpan({ cls: "sk-f-count", text: pile.pending ? `全库 · ${pile.count} 张` : `${pile.count} 张` });
-    const button = el.createEl("button", {
-      cls: "sk-folder-hit",
-      attr: { type: "button", "aria-expanded": "false", "aria-label": `${pile.name}，${pile.count} 张` },
-    });
-    button.disabled = !pile.count;
-    const peeks = pile.cards.slice(0, 3).map((note, i) => {
-      const card = makeCard(note, note.path, pile.name);
-      card.addClass("sk-peek");
-      pose(card, peekPose(i, false), 0);
-      cards.appendChild(card);
-      return card;
-    });
-    const f = { pile, el, button, back, front };
-    const lift = (up: boolean) => peeks.forEach((card, i) => pose(card, peekPose(i, up && !reducedMotion(el)), 260));
-    el.addEventListener("mouseenter", () => lift(!this.picker && !el.matches(".is-open, .is-flying, .is-receiving")));
-    el.addEventListener("mouseleave", () => lift(false));
+    const f = new Folder(this.strip, pile);
+    const { button } = f;
     button.onclick = () => {
       if (this.picker) this.picker.choose(f.pile.name);
       else if (this.spread?.key === pileKey(f.pile)) this.close();
       else this.open(f.pile);
     };
-    if (!pile.pending) button.oncontextmenu = (e) => { e.preventDefault(); this.colorMenu(pile.name, e); };
+    if (!pile.pending) button.oncontextmenu = (e) => { e.preventDefault(); this.colorMenu(f.pile, e); };
     return f;
   }
 
@@ -181,6 +148,7 @@ export class Shelf {
   }
 
   private open(pile?: Pile, target?: DropTarget): void {
+    this.creator.cancel();
     this.cancelPick(false);
     if (!this.spread) {
       this.fade?.cancel();
@@ -212,6 +180,7 @@ export class Shelf {
   }
 
   close(focusBoard = true): void {
+    this.creator.cancel();
     this.cancelPick(false);
     if (!focusBoard) {
       this.needsRender = false;
@@ -250,6 +219,7 @@ export class Shelf {
 
   /** 不知道目标时，直接在卡堆栏里选现有文件夹，也可以输入新领域。 */
   pickDomain(count: number, assign: (name: string) => void): void {
+    this.creator.cancel();
     if (this.cancelPick()) return;
     this.motion.stop();
     const scroll = this.strip.scrollLeft;
@@ -268,16 +238,18 @@ export class Shelf {
     };
     const target = () => {
       const raw = input.value.trim();
-      return this.folders.some((f) => !f.pile.pending && f.pile.name === raw) ? raw : domainName(raw, prefix);
+      const match = this.folders.find(({ pile }) => !pile.pending && (pile.name === raw || pile.label === raw));
+      return match?.pile.name ?? domainName(raw, prefix);
     };
     const filter = () => {
       if (prefix !== this.host.prefix()) { this.cancelPick(); return; }
       const name = target();
       const tag = prefix + name;
-      const valid = !!name && /^[\p{L}\p{M}\p{N}_/-]+$/u.test(tag) && !/\/{2}|^\/|\/$|^\d+$/u.test(tag);
+      const valid = validDomain(name, prefix);
       const exists = this.folders.some((f) => !f.pile.pending && f.pile.name === name);
       for (const f of this.folders) {
-        f.el.toggle(!name || (!f.pile.pending && f.pile.name.toLowerCase().includes(name.toLowerCase())));
+        const matches = [f.pile.name, f.pile.label].some((s) => s?.toLowerCase().includes(name.toLowerCase()));
+        f.el.toggle(!name || (!f.pile.pending && matches));
         f.button.disabled = !!f.pile.pending;
         f.el.toggleClass("is-dim", false);
       }
@@ -303,7 +275,7 @@ export class Shelf {
     this.picker = { row, filter, choose, cancel: () => {
       this.folders.forEach((f) => {
         f.el.show();
-        f.button.disabled = !f.pile.count;
+        f.button.disabled = !!f.pile.pending && !f.pile.count;
       });
       this.strip.scrollLeft = scroll;
       this.markOpen(this.spread?.key ?? "");
@@ -372,17 +344,29 @@ export class Shelf {
   }
 
   paint(): void {
+    paintFolder(this.creator.el, this.host.color(""));
     this.folders.forEach((f) => {
       const s = f.pile.pending ? SWATCHES[2] : this.host.color(f.pile.name);
-      for (const n of [f.back, f.front]) { n.style.setProperty("--fc", s.hex); n.dataset.ink = inkOf(s.hex); }
+      paintFolder(f.el, s);
     });
   }
 
-  private colorMenu(name: string, e: MouseEvent): void {
+  private colorMenu(pile: Pile, e: MouseEvent): void {
+    const { name } = pile;
     const m = new Menu(), cur = this.host.color(name);
     SWATCHES.forEach((s) => m.addItem((i) => i.setTitle(s.name).setChecked(s.id === cur.id).onClick(() => this.host.setColor(name, s.id))));
     m.addSeparator();
     m.addItem((i) => i.setTitle(`所有文件夹都用「${cur.name}」`).setIcon("palette").onClick(() => this.host.setDefaultColor(cur.id)));
+    if (!pile.count) {
+      m.addSeparator();
+      m.addItem((i) => i.setTitle("移除空卡堆").setIcon("trash-2").onClick(async () => {
+        try {
+          await this.host.setFolder(pile.label ?? name, false);
+        } catch (error) {
+          new Notice(error instanceof Error ? error.message : "无法移除卡堆。");
+        }
+      }));
+    }
     m.showAtMouseEvent(e);
   }
 }

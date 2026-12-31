@@ -10,6 +10,8 @@ export interface VaultNote {
   title: string;
   type: NoteType;
   domains: string[];
+  /** 夹口缩略图使用的库内图片。 */
+  cover?: string;
   date?: string;
   author?: string;
   source?: string;
@@ -20,6 +22,8 @@ export interface VaultNote {
 /** 同一领域的卡堆，可以与其他卡堆共享卡片。 */
 export interface Pile {
   name: string;
+  /** 手动命名时保留空格；name 始终是可写入标签的领域名。 */
+  label?: string;
   count: number;
   cards: VaultNote[];
   /** 待归类是画板引用的集合，和同名的真实领域分开。 */

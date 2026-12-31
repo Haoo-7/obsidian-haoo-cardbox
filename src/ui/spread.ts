@@ -122,7 +122,7 @@ export class Spread {
     this.scope.empty();
     this.scope.createEl("option", { text: "全部笔记", value: "all" });
     for (const pile of piles) {
-      const text = pile.name === "待归类" && !pile.pending ? "#" + this.shelf.host.prefix() + pile.name : pile.name;
+      const text = pile.name === "待归类" && !pile.pending ? "#" + this.shelf.host.prefix() + pile.name : pile.label ?? pile.name;
       this.scope.createEl("option", { text, value: pileKey(pile) });
     }
     this.scope.value = this.key;
@@ -192,7 +192,8 @@ export class Spread {
       this.appendBatch(limit);
     } else {
       const empty = this.grid.createDiv({ cls: "sk-no-match" });
-      empty.createSpan({ text: query ? "没有匹配的笔记" : "写好一篇笔记后，就可以把它放上画板。" });
+      const hint = pile ? "切换到「全部笔记」，把卡片拖到下方文件夹即可归入。" : "写好一篇笔记后，就可以把它放上画板。";
+      empty.createSpan({ text: query ? "没有匹配的笔记" : hint });
       if (query && pile) {
         const reset = empty.createEl("button", { text: "在全部笔记中搜索" });
         reset.onclick = () => {

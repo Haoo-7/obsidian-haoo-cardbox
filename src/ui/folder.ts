@@ -1,0 +1,259 @@
+import { Notice, setIcon } from "obsidian";
+import { domainName, folderDomain, inkOf, splitTitle, validDomain } from "../core";
+import type { Pile, Swatch, VaultNote } from "../core";
+import { pose, reducedMotion } from "./card";
+import { peekPose } from "./folder-motion";
+import type { Shelf } from "./shelf";
+
+// 实心背板与新建入口共用一条轮廓，左上角的页签和右侧平滑相接。
+const OUTLINE = "M0 18 C0 5 5 0 18 0 H57 C73 0 73 13 89 13 H172 C185 13 190 18 190 31 V120 C190 133 185 138 172 138 H18 C5 138 0 133 0 120 Z";
+const EASE = "cubic-bezier(.22,.68,.32,1.1)";
+
+function shell(strip: HTMLElement, cls: string) {
+  const el = strip.createDiv({ cls: "sk-folder-shell " + cls });
+  const back = el.createSvg("svg", { cls: "sk-f-back", attr: { viewBox: "0 0 190 138", "aria-hidden": "true" } });
+  back.createSvg("path", { attr: { d: OUTLINE } });
+  const front = el.createDiv({ cls: "sk-f-front" });
+  const button = el.createEl("button", { cls: "sk-folder-hit", attr: { type: "button" } });
+  return { el, front, button };
+}
+
+export function paintFolder(el: HTMLElement, swatch: Swatch): void {
+  el.style.setProperty("--fc", swatch.id === "mist" ? "#f2f2f2" : swatch.hex);
+  el.dataset.ink = inkOf(swatch.hex);
+}
+
+/** 缩略图仍是这篇笔记。封面加载期间和图片失效时露出原卡的纸色与标题。 */
+function thumbnail(parent: HTMLElement, note: VaultNote): HTMLElement {
+  const card = parent.createDiv({ cls: "sk-card sk-peek" });
+  card.dataset.path = note.path;
+  card.dataset.type = note.type;
+  const face = card.createDiv({ cls: "sk-thumbnail" });
+  face.createSpan({ cls: "sk-title", text: splitTitle(note.title).title });
+  if (note.cover) {
+    const image = face.createEl("img", { attr: { alt: "", loading: "lazy", decoding: "async" } });
+    image.onerror = () => image.remove();
+    image.src = note.cover;
+  }
+  return card;
+}
+
+interface Peek {
+  note: VaultNote;
+  el: HTMLElement;
+}
+
+/** 新卡排在现有预览前面，挑卡界面仍按原标题顺序展示。 */
+function previewNotes(pile: Pile, previous: Pile | undefined, peeks: Peek[]): VaultNote[] {
+  const visible: VaultNote[] = [];
+  if (previous) {
+    const cards = new Map(pile.cards.map((note) => [note.path, note]));
+    const old = new Set(previous.cards.map((note) => note.path));
+    for (const { note } of peeks) {
+      const current = cards.get(note.path);
+      if (current) visible.push(current);
+    }
+    for (const note of pile.cards) {
+      if (!old.has(note.path)) visible.push(note);
+    }
+  }
+  if (visible.length >= 3 || visible.length === pile.count) return visible.slice(-3);
+  const slots = 3 - visible.length;
+  const available = pile.cards.filter((note) => !visible.includes(note));
+  const covers = available.filter((note) => note.cover).slice(0, slots);
+  const papers = available.filter((note) => !note.cover).slice(0, slots - covers.length);
+  return [...papers, ...covers, ...visible];
+}
+
+function changeCount(count: HTMLElement, text: string): void {
+  count.parentElement?.querySelector(".sk-old-count")?.remove();
+  const old = count.cloneNode(true) as HTMLElement;
+  old.addClass("sk-old-count");
+  count.after(old);
+  const clear = { filter: "blur(0)", opacity: 1 };
+  const blurred = { filter: "blur(2px)", opacity: 0 };
+  const fade = old.animate([clear, blurred], { delay: 80, duration: 110, fill: "both" });
+  fade.onfinish = fade.oncancel = () => old.remove();
+  count.setText(text);
+  count.animate([blurred, clear], { delay: 190, duration: 140, fill: "backwards" });
+}
+
+export class Folder {
+  readonly el: HTMLElement;
+  readonly button: HTMLButtonElement;
+  private cards: HTMLElement;
+  private title: HTMLElement;
+  private count: HTMLElement;
+  private peeks: Peek[] = [];
+
+  constructor(strip: HTMLElement, public pile: Pile) {
+    const { el, front, button } = shell(strip, "sk-folder");
+    this.el = el;
+    this.button = button;
+    el.dataset.pile = pile.name;
+    el.toggleClass("sk-pending", !!pile.pending);
+    this.cards = el.createDiv({ cls: "sk-f-cards", attr: { "aria-hidden": "true" } });
+    front.setAttribute("aria-hidden", "true");
+    const title = front.createSpan({ cls: "sk-f-name" });
+    if (pile.pending) setIcon(title.createSpan(), "inbox");
+    this.title = title.createSpan();
+    this.count = front.createSpan({ cls: "sk-f-count" });
+    button.setAttribute("aria-expanded", "false");
+    this.update(pile, true);
+  }
+
+  update(pile: Pile, initial = false): void {
+    if (!initial && this.pile === pile) return;
+    const animate = !initial && !reducedMotion(this.el);
+    const label = pile.label ?? pile.name;
+    const text = pile.pending ? `全库 · ${pile.count} 张` : pile.count ? `${pile.count} 张` : "暂无卡片";
+    this.title.setText(label);
+    if (animate && this.pile.count !== pile.count) changeCount(this.count, text);
+    else this.count.setText(text);
+    this.button.setAttribute("aria-label", `${label}，${text}`);
+    this.button.disabled = !!pile.pending && !pile.count;
+    this.el.toggleClass("is-empty", !pile.count);
+
+    const notes = previewNotes(pile, initial ? undefined : this.pile, this.peeks);
+    const old = new Map(this.peeks.map((peek) => [peek.note.path, peek]));
+    let delay = 0;
+    this.peeks = notes.map((note, i) => {
+      const previous = old.get(note.path);
+      const same = previous && previous.note.cover === note.cover && previous.note.type === note.type
+        && previous.note.title === note.title;
+      const card = same ? previous.el : thumbnail(this.cards, note);
+      if (same) old.delete(note.path);
+      if (this.cards.children[i] !== card) this.cards.insertBefore(card, this.cards.children[i] ?? null);
+      pose(card, peekPose(i, notes.length), 0);
+      if (!previous && animate) {
+        // 拖入后鼠标常停在夹面上。此时卡片落点更高，仍要从前片下方升起。
+        const start = this.el.matches(":hover, :has(:focus-visible)") ? "0 68px" : "0 54px";
+        card.animate([{ translate: start }, { translate: "0 0" }],
+          { duration: 540, delay, fill: "backwards", easing: EASE });
+        delay += 85;
+      }
+      return { note, el: card };
+    });
+    for (const { el } of old.values()) el.remove();
+    this.pile = pile;
+  }
+}
+
+/** 虚线入口在原位变成编辑中的文件夹。索引刷新时保留输入和焦点。 */
+export class NewFolder {
+  readonly el: HTMLElement;
+  private button: HTMLButtonElement;
+  private form: HTMLFormElement;
+  private input: HTMLInputElement;
+  private submit: HTMLButtonElement;
+  private prefix = "";
+  private saving = false;
+
+  constructor(strip: HTMLElement, private shelf: Shelf) {
+    const { el, button, front } = shell(strip, "sk-new-folder");
+    this.el = el;
+    this.button = button;
+    setIcon(button.createSpan(), "plus");
+    button.createSpan({ text: "新建卡堆" });
+    this.form = front.createEl("form", { cls: "sk-folder-form" });
+    this.form.inert = true;
+    this.input = this.form.createEl("input", {
+      attr: { type: "text", placeholder: "卡堆名称", "aria-label": "卡堆名称", autocomplete: "off" },
+    });
+    this.submit = this.form.createEl("button", { text: "创建", attr: { type: "submit" } });
+    const cancel = this.form.createEl("button", { text: "取消", attr: { type: "button" } });
+    button.onclick = () => {
+      el.getAnimations().forEach((a) => a.cancel());
+      this.prefix = shelf.host.prefix();
+      this.input.value = "";
+      this.form.inert = false;
+      button.inert = true;
+      el.addClass("is-editing");
+      this.validate();
+      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      this.input.focus({ preventScroll: true });
+    };
+    cancel.onclick = () => this.cancel(true);
+    this.input.oninput = () => this.validate();
+    this.form.onkeydown = (e) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.cancel(true);
+    };
+    this.form.onsubmit = (e) => {
+      e.preventDefault();
+      void this.create();
+    };
+  }
+
+  cancel(focus = false): void {
+    if (this.form.inert || this.saving) return;
+    this.el.removeClass("is-editing");
+    this.button.inert = false;
+    this.form.inert = true;
+    if (focus) this.button.focus({ preventScroll: true });
+  }
+
+  private validate(): string {
+    const label = domainName(this.input.value, this.prefix);
+    const name = folderDomain(label);
+    const duplicate = this.shelf.host.piles().some((p) => !p.pending && p.name === name);
+    const valid = validDomain(name, this.prefix);
+    const error = duplicate ? "名称重复" : this.input.value.trim() && !valid ? "名称无效" : "";
+    this.input.setAttribute("aria-invalid", String(!!error));
+    this.submit.setText(error || "创建");
+    this.submit.disabled = !valid || duplicate;
+    return label;
+  }
+
+  private async create(): Promise<void> {
+    if (this.saving) return;
+    const label = this.validate();
+    if (this.submit.disabled) return;
+    if (this.prefix !== this.shelf.host.prefix()) {
+      this.cancel(true);
+      new Notice("领域前缀已更改，请重新输入。");
+      return;
+    }
+    this.saving = true;
+    this.input.readOnly = this.submit.disabled = true;
+    try {
+      await this.shelf.host.setFolder(label, true);
+    } catch (error) {
+      new Notice(error instanceof Error ? error.message : "无法保存卡堆。");
+      this.input.focus();
+      return;
+    } finally {
+      this.saving = this.input.readOnly = this.submit.disabled = false;
+    }
+    this.cancel();
+    if (this.shelf.motion.busy) {
+      this.shelf.motion.stop();
+      this.shelf.render();
+    }
+    const folder = this.shelf.folder("domain:" + folderDomain(label));
+    if (!folder?.isConnected) return;
+    folder.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    folder.querySelector<HTMLElement>(".sk-folder-hit")?.focus({ preventScroll: true });
+    if (reducedMotion(folder)) return;
+    this.settle(folder);
+  }
+
+  private settle(folder: HTMLElement): void {
+    // 留下输入框和按钮的短暂残影，原输入文字直接滑到夹面标题的位置。
+    const front = folder.querySelector<HTMLElement>(".sk-f-front")!;
+    const controls = front.appendChild(this.form.cloneNode(true) as HTMLFormElement);
+    const input = controls.querySelector("input")!;
+    input.value = input.placeholder = "";
+    const fade = controls.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110 });
+    fade.onfinish = fade.oncancel = () => controls.remove();
+    const settle = { duration: 340, delay: 40, easing: EASE, fill: "backwards" } as const;
+    front.animate([{ height: "95px" }, { height: "76px" }], settle);
+    folder.querySelector(".sk-f-name")?.animate([{ transform: "translate(10px,-35px)" }, { transform: "none" }], settle);
+    folder.querySelector(".sk-f-count")?.animate([{ opacity: 0, filter: "blur(2px)" }, { opacity: 1, filter: "blur(0)" }],
+      { duration: 160, delay: 280, fill: "backwards" });
+    this.el.animate([{ opacity: 0, transform: "translateX(-30px)" }, { opacity: 1, transform: "none" }],
+      { duration: 360, delay: 260, easing: "ease-out", fill: "backwards" });
+  }
+}

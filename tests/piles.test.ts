@@ -80,6 +80,22 @@ test("归堆排除画板笔记和没有领域的笔记", () => {
   assert.deepEqual(buildPiles([note("画板", ["历史"], true), note("未归领域", [])]), []);
 });
 
+test("手动创建的空夹保留顺序，首张笔记归入时合并同名领域，撤回后仍显示原名", () => {
+  const folders = ["音乐", "Retro tech", "待归类"];
+  const pending = note("草稿", []);
+  const refs = new Set([pending.path]);
+  const empty = buildPiles([pending], refs, folders);
+  assert.deepEqual(empty.map((p) => [p.name, p.count]), [
+    ["待归类", 1], ["音乐", 0], ["Retro-tech", 0], ["待归类", 0],
+  ]);
+  pending.domains = ["Retro-tech"];
+  const filled = buildPiles([pending], refs, folders);
+  assert.equal(filled.length, 3);
+  assert.deepEqual(filled[0], { name: "Retro-tech", label: "Retro tech", count: 1, cards: [pending] });
+  pending.domains = [];
+  assert.deepEqual(buildPiles([pending], refs, folders), empty);
+});
+
 test("待归类只汇集被画板引用的无领域笔记，和同名领域相互独立", () => {
   const pending = note("沿河散步", []);
   const named = note("手动命名", ["待归类"]);

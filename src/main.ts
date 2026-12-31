@@ -1,7 +1,7 @@
 import { App, FuzzySuggestModal, MarkdownView, Notice, Plugin, TFile, normalizePath, requireApiVersion } from "obsidian";
 import type { Menu, WorkspaceLeaf } from "obsidian";
 import type { BoardNode, Pile, Swatch, VaultNote } from "./core";
-import { SWATCHES, buildPiles, isBoardNote, newBoardNote, parseBoardNote } from "./core";
+import { SWATCHES, buildPiles, folderDomain, isBoardNote, newBoardNote, parseBoardNote, validDomain } from "./core";
 import { Follow } from "./obsidian/follow";
 import { SettingsTab } from "./obsidian/settings";
 import { BoardView, VIEW_TYPE } from "./obsidian/view";
@@ -13,8 +13,10 @@ export interface Settings {
   folderColor: string | null;
   /** 单独换过色的文件夹：卡堆名 → 颜色。 */
   folderColors: Record<string, string>;
+  /** 手动创建的文件夹，按领域前缀隔离，清空后仍可接收卡片。 */
+  folders: { prefix: string; label: string }[];
 }
-const DEFAULTS: Settings = { domainPrefix: "domain/", folderColor: null, folderColors: {} };
+const DEFAULTS: Settings = { domainPrefix: "domain/", folderColor: null, folderColors: {}, folders: [] };
 
 /**
  * 插件入口：注册画板视图；带 skeuo-board 的笔记默认用画板打开；维护整个库的笔记快照，给卡片和卡堆用。
@@ -30,11 +32,17 @@ export default class HaooCardbox extends Plugin {
   private rebuildTimer = 0;
   private shelfFrame = 0;
   private domainEdits = Promise.resolve();
+  private settingsEdits = Promise.resolve();
   private follow = new Follow(this);
 
   async onload() {
     const saved = (await this.loadData()) as Partial<Settings> | null;
-    this.settings = { ...DEFAULTS, ...saved, folderColors: { ...saved?.folderColors } };
+    this.settings = {
+      ...DEFAULTS, ...saved, folderColors: { ...saved?.folderColors },
+      folders: Array.isArray(saved?.folders)
+        ? saved.folders.filter((f) => typeof f?.prefix === "string" && typeof f.label === "string")
+        : [],
+    };
     this.registerView(VIEW_TYPE, (leaf) => new BoardView(leaf, this));
     // 悬停卡片预览原笔记：和别处一样，按住 ⌘ / Ctrl 悬停才弹出，可以在「页面预览」的设置里改。
     this.registerHoverLinkSource(VIEW_TYPE, { display: "Haoo Cardbox", defaultMod: true });
@@ -188,10 +196,21 @@ export default class HaooCardbox extends Plugin {
     }
   }
 
+  /** 不同分栏共用一份设置。基于上次写入成功的版本改动，失败后仍能继续保存。 */
+  private editSettings(edit: (draft: Settings) => void): Promise<void> {
+    const save = this.settingsEdits.then(async () => {
+      const draft = { ...this.settings, folderColors: { ...this.settings.folderColors } };
+      edit(draft);
+      await this.saveData(draft);
+      Object.assign(this.settings, draft);
+    });
+    this.settingsEdits = save.catch(() => {});
+    return save;
+  }
+
   /** 设置里改了领域前缀：卡堆整个重算。 */
   async setPrefix(v: string): Promise<void> {
-    this.settings.domainPrefix = v.trim().replace(/^#/, "") || DEFAULTS.domainPrefix;
-    await this.saveData(this.settings);
+    await this.editSettings((s) => { s.domainPrefix = v.trim().replace(/^#/, "") || DEFAULTS.domainPrefix; });
     this.scheduleRebuild();
   }
 
@@ -256,9 +275,28 @@ export default class HaooCardbox extends Plugin {
     if (!this.pileCache) {
       const onBoards = new Set<string>();
       for (const paths of this.references.values()) paths.forEach((path) => onBoards.add(path));
-      this.pileCache = buildPiles([...this.notes.values()], onBoards);
+      const prefix = this.settings.domainPrefix.toLowerCase();
+      const names = this.settings.folders.filter((f) => f.prefix === prefix).map((f) => f.label);
+      this.pileCache = buildPiles([...this.notes.values()], onBoards, names);
     }
     return this.pileCache;
+  }
+
+  /** 空夹只记在插件设置中。实际归类时才向笔记写入领域标签。 */
+  async setFolder(label: string, keep: boolean): Promise<void> {
+    const prefix = this.settings.domainPrefix.toLowerCase();
+    const name = folderDomain(label);
+    await this.editSettings((s) => {
+      if (prefix !== s.domainPrefix.toLowerCase()) throw new Error("领域前缀已更改，请重新输入。");
+      const pile = this.piles().find((p) => !p.pending && p.name === name);
+      if (keep && pile) throw new Error("已有同名卡堆。");
+      if (keep && !validDomain(name, prefix)) throw new Error("请输入有效的卡堆名称。");
+      if (!keep && pile?.count) throw new Error("只能移除空卡堆。");
+      s.folders = keep ? [...s.folders, { prefix, label }]
+        : s.folders.filter((f) => f.prefix !== prefix || folderDomain(f.label) !== name);
+    });
+    this.pileCache = null;
+    this.boards().forEach((v) => v.shelf?.render());
   }
 
   swatch(pile: string): Swatch {
@@ -267,16 +305,18 @@ export default class HaooCardbox extends Plugin {
     return SWATCHES.find((s) => s.id === id) ?? SWATCHES[1];
   }
   async setFolderColor(pile: string, id: string | null): Promise<void> {
-    if (id) this.settings.folderColors[pile] = id;
-    else delete this.settings.folderColors[pile];
-    await this.saveData(this.settings);
+    await this.editSettings((s) => {
+      if (id) s.folderColors[pile] = id;
+      else delete s.folderColors[pile];
+    });
     this.repaint();
   }
   /** 所有文件夹统一换成这种颜色（null = 跟着主题）。keep：设置页里只改默认，不动单独换过的。 */
   async setDefaultColor(id: string | null, keep = false): Promise<void> {
-    this.settings.folderColor = id;
-    if (!keep) this.settings.folderColors = {};
-    await this.saveData(this.settings);
+    await this.editSettings((s) => {
+      s.folderColor = id;
+      if (!keep) s.folderColors = {};
+    });
     this.repaint();
   }
   private repaint(): void {

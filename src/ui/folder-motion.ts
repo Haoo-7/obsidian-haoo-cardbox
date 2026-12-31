@@ -6,16 +6,17 @@ const EASE = "cubic-bezier(.2,.8,.2,1)";
 const RISE = 200;
 const SPREAD = 480;
 const FOLD = 384;
-const PEEK_SCALE = 100 / CARD_W;
+const PEEK_SCALE = 88 / CARD_W;
 
-/** 文件夹内的坐标。上沿露出的三张与飞行时的纸卡共用落点。 */
-export function peekPose(i: number, lifted = false) {
-  return {
-    x: 14 + i * 30 + (lifted ? [-10, 0, 10][i] : 0),
-    y: 12 - i * 3 - (lifted ? [26, 38, 30][i] : 0),
-    r: (lifted ? [-9, 2, 10] : [-5, 1.5, 6])[i],
-    s: PEEK_SCALE,
-  };
+/** 190 × 138 的夹口里，先居中，再左右让位，第三张压在最前面。 */
+const PEEKS = [
+  [{ x: 49, y: 20, r: -2 }],
+  [{ x: 23, y: 22, r: -5 }, { x: 78, y: 19, r: 4 }],
+  [{ x: 6, y: 25, r: -6 }, { x: 95, y: 25, r: 6 }, { x: 50, y: 20, r: -1 }],
+];
+
+export function peekPose(i: number, count: number) {
+  return { ...PEEKS[count - 1][i], s: PEEK_SCALE };
 }
 
 /** 用卡片中心换算位置，可以从悬停抬起到一半的姿态接着抽。 */
@@ -44,8 +45,12 @@ function pocket(stage: HTMLElement, anchor: HTMLElement, root: DOMRect) {
   const left = rect.left - root.left, top = rect.top - root.top;
   const lip = stage.createDiv({ cls: "sk-lip" });
   lip.style.transform = `translate(${left}px, ${top}px) scale(${zoom})`;
+  lip.style.setProperty("--fc", anchor.style.getPropertyValue("--fc"));
+  lip.dataset.ink = anchor.dataset.ink;
   const front = anchor.querySelector<HTMLElement>(".sk-f-front")!;
   const copy = lip.appendChild(front.cloneNode(true) as HTMLElement);
+  // cloneNode 不复制动画，切换计数或刚创建时只保留最终文字。
+  copy.querySelectorAll(".sk-old-count, .sk-folder-form").forEach((el) => el.remove());
   const at = (x: number, y: number, r: number, s: number) => {
     const dx = left + x * zoom + (s * zoom - 1) * CARD_W / 2;
     const dy = top + y * zoom + (s * zoom - 1) * CARD_H / 2;
@@ -103,12 +108,12 @@ export class FolderMotion {
       paper.animate([
         { transform: paperTransform(source, root), easing: EASE },
         { transform: at(34, -46, -4, .74), offset: .34, easing: "cubic-bezier(.4,0,.2,1)" },
-        { transform: at(40, 62, 1, .56) },
+        { transform: at(51, 74, 1, PEEK_SCALE) },
       ], { duration: 280, fill: "both" }),
       copy.animate([
-        { transform: front.win.getComputedStyle(front).transform },
-        { transform: "translateY(10px)", offset: .45 },
-        { transform: "translateY(3px)" },
+        { height: front.win.getComputedStyle(front).height },
+        { height: "65px", offset: .45 },
+        { height: anchor.matches(":hover:not(.is-empty), .is-open") ? "69px" : "76px" },
       ], { duration: 280, easing: EASE, fill: "both" }),
     ];
     anchor.addClass("is-receiving");
@@ -149,32 +154,42 @@ export class FolderMotion {
     const { front, copy, at, zoom } = pocket(stage, anchor, root);
     const peeks = Array.from(anchor.querySelectorAll<HTMLElement>(".sk-peek"));
     const animations: Animation[] = [];
-    const hidden = at(20, 62, 0, PEEK_SCALE * .97);
+    const hidden = at(54, 74, 0, .44);
     const visible = new Set<string>();
     // 先读出每个格子的实际位置，再统一写入浮层，避免每张都触发一次重排。
+    const homes = peeks.map((peek) => paperTransform(peek, root, zoom));
     const cards = targets.map(({ card, rect }) => {
       const index = peeks.findIndex((p) => p.dataset.path === card.dataset.path);
-      const pose = index >= 0 ? peekPose(index) : undefined;
-      const home = pose ? at(pose.x, pose.y, pose.r, pose.s) : hidden;
-      const start = outgoing && pose ? paperTransform(peeks[index], root, zoom) : home;
       const clipped = rect.top < area.top || rect.bottom > area.bottom;
-      return { card, out: paperTransform(card, root, 1, rect), pose, start, home, clipped };
+      return { card, out: paperTransform(card, root, 1, rect), index, clipped };
     });
-    if (outgoing) peeks.forEach((el, i) => pose(el, peekPose(i), 0));
     const turn = (outgoing ? RISE : FOLD) / duration;
     const edge = `inset(${area.top - root.top}px 0px ${root.bottom - area.bottom}px 0px)`;
-    cards.forEach(({ card, out, pose, start, home, clipped }, i) => {
+    cards.forEach(({ card, out, index, clipped }, i) => {
       const k = i % 5 - 2;
-      const above = at((pose?.x ?? 20) + k * 16, -60, k * 3, .8);
+      const home = homes[index] ?? hidden;
+      const above = at(28 + k * 16, -60, k * 3, .8);
       const parent = clipped ? stage.createDiv({ cls: "sk-flight-edge" }) : stage;
       const paper = parent.appendChild(card.cloneNode(true) as HTMLElement);
       paper.removeClass("is-sel");
-      if (pose) {
-        visible.add(card.dataset.path!);
-        (clipped ? parent : paper).addClass("sk-top-paper");
-      }
       const delay = (outgoing ? i : buttons.length - 1 - i) * interval;
       const timing = { duration, delay, endDelay: Math.max(0, total - duration - delay), fill: "both" } as const;
+      if (index >= 0) {
+        visible.add(card.dataset.path!);
+        (clipped ? parent : paper).style.zIndex = String(index + 1);
+        // 在夹口内显示封面，越过前片后换成可阅读的纸面，收回时反向播放。
+        const face = paper.appendChild(peeks[index].firstElementChild!.cloneNode(true) as HTMLElement);
+        const surface = paper.querySelector<HTMLElement>(".sk-in")!;
+        const swapDelay = outgoing ? delay : delay + FOLD;
+        const swap = {
+          duration: RISE, delay: swapDelay, endDelay: Math.max(0, total - swapDelay - RISE),
+          direction: outgoing ? "normal" : "reverse", fill: "both",
+        } as const;
+        animations.push(
+          face.animate([{ opacity: 1, height: "140px" }, { opacity: 0, height: CARD_H + "px" }], { ...swap, easing: EASE }),
+          surface.animate([{ opacity: 0 }, { opacity: 1, offset: .4 }, { opacity: 1 }], swap),
+        );
+      }
       if (clipped) {
         // 按屏幕坐标裁切，边界跟随第二段飞行收紧，交接给网格时不会盖住工具条或突然切掉半张纸。
         const full = "inset(0px)";
@@ -185,25 +200,24 @@ export class FolderMotion {
         ], timing));
       }
       animations.push(paper.animate([
-        { transform: outgoing ? start : out, easing: EASE },
+        { transform: outgoing ? home : out, easing: EASE },
         { transform: above, offset: turn, easing: EASE },
         { transform: outgoing ? out : home },
       ], timing));
     });
-    // 滚到中间、或只收回筛选结果时，夹口原来那几张仍从夹层里露出来。
-    if (!outgoing) peeks.forEach((peek, i) => {
+    // 封面可能在当前搜索结果或可见网格之外，开合时仍要穿过夹口。
+    peeks.forEach((peek, i) => {
       if (visible.has(peek.dataset.path!)) return;
-      const pose = peekPose(i);
       const paper = stage.appendChild(peek.cloneNode(true) as HTMLElement);
-      paper.addClass("sk-top-paper");
-      animations.push(paper.animate([{ transform: hidden }, { transform: at(pose.x, pose.y, pose.r, pose.s) }],
-        { duration: RISE, delay: total - RISE, fill: "both", easing: EASE }));
+      paper.style.zIndex = String(i + 1);
+      const frames = [{ transform: hidden }, { transform: homes[i] }];
+      animations.push(paper.animate(outgoing ? frames.reverse() : frames,
+        { duration: RISE, delay: outgoing ? 0 : total - RISE, endDelay: outgoing ? total - RISE : 0, fill: "both", easing: EASE }));
     });
-    const y = outgoing ? 6 : anchor.matches(":hover") ? 3 : 0;
     animations.push(copy.animate([
-      { transform: front.win.getComputedStyle(front).transform },
-      { transform: `translateY(${y}px)` },
-    ], { duration: 320, endDelay: total - 320, easing: EASE, fill: "both" }));
+      { height: front.win.getComputedStyle(front).height },
+      { height: outgoing || anchor.matches(":hover") ? "69px" : "76px" },
+    ], { duration: 220, endDelay: total - 220, easing: EASE, fill: "both" }));
     anchor.addClass("is-flying");
     buttons.forEach((b) => b.addClass("is-flying"));
     if (elapsed > 0) {

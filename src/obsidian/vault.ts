@@ -1,4 +1,5 @@
 import { App, TFile } from "obsidian";
+import type { CachedMetadata } from "obsidian";
 import { domainsOf, isBoardNote, noteTypeOf } from "../core";
 import type { VaultNote } from "../core";
 
@@ -13,7 +14,20 @@ const str = (v: unknown): string | undefined => {
   return undefined;
 };
 
-/** 用 metadataCache 拼出整个库的笔记快照：标题、类型、领域、日期、作者、来源。不读正文，所以很快。 */
+/** 优先用 cover，其次用第一张可解析的嵌图。只读取库内资源。 */
+function coverOf(app: App, source: TFile, cache: CachedMetadata | null): string | undefined {
+  const cover: unknown = cache?.frontmatter?.cover;
+  const links = cache?.embeds?.map((embed) => embed.link) ?? [];
+  if (typeof cover === "string") links.unshift(cover.trim().replace(/^!?\[\[|\]\]$/gu, ""));
+  for (const link of links) {
+    const path = link.split(/[|#]/u, 1)[0].trim();
+    if (!/\.(?:avif|bmp|gif|jpe?g|png|webp)$/iu.test(path) || path.includes("://")) continue;
+    const image = app.metadataCache.getFirstLinkpathDest(path, source.path);
+    if (image) return app.vault.getResourcePath(image);
+  }
+}
+
+/** 用 metadataCache 拼出整个库的笔记快照，不读正文。 */
 export function snapshot(app: App, prefix: string): Map<string, VaultNote> {
   const out = new Map<string, VaultNote>();
   for (const f of app.vault.getMarkdownFiles()) {
@@ -30,6 +44,7 @@ export function snapshot(app: App, prefix: string): Map<string, VaultNote> {
       title: f.basename,
       type: noteTypeOf(fm?.type),
       domains: domainsOf(tags, prefix),
+      cover: coverOf(app, f, cache),
       date: str(fm?.date),
       author: str(fm?.author),
       source: str(fm?.source)?.replace(/^\[\[|\]\]$/g, ""),

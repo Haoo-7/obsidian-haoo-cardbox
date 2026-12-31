@@ -30,8 +30,18 @@ export function domainsOf(tags: string[], prefix = "domain/"): string[] {
   return [...domains];
 }
 
+/** 文件夹上可以读到原名，写入 Obsidian 标签时用短横线连接单词。 */
+export function folderDomain(label: string): string {
+  return label.trim().replace(/\s+/gu, "-");
+}
+
+export function validDomain(name: string, prefix: string): boolean {
+  const tag = prefix + name;
+  return !!name && /^[\p{L}\p{M}\p{N}_/-]+$/u.test(tag) && !/\/{2}|^\/|\/$|^\d+$/u.test(tag);
+}
+
 /** 待归类只收录已经上过画板、仍被引用的无领域笔记，每篇只出现一次。 */
-export function buildPiles(notes: VaultNote[], onBoards?: ReadonlySet<string>): Pile[] {
+export function buildPiles(notes: VaultNote[], onBoards?: ReadonlySet<string>, folders: readonly string[] = []): Pile[] {
   const piles = new Map<string, Pile>();
   const pending: VaultNote[] = [];
   for (const note of notes) {
@@ -50,6 +60,18 @@ export function buildPiles(notes: VaultNote[], onBoards?: ReadonlySet<string>): 
   const sorted = [...piles.values()].sort(
     (a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh"),
   );
+  // 空夹按创建顺序留在末尾。第一张卡归入后，同名领域接管原来的位置和标题。
+  for (const label of folders) {
+    const name = folderDomain(label);
+    if (!name) continue;
+    let pile = piles.get(name);
+    if (!pile) {
+      pile = { name, count: 0, cards: [] };
+      piles.set(name, pile);
+      sorted.push(pile);
+    }
+    if (name !== label) pile.label = label;
+  }
   if (pending.length) sorted.unshift({ name: "待归类", pending: true, count: pending.length, cards: pending });
   for (const pile of sorted) pile.cards.sort((a, b) => a.title.localeCompare(b.title, "zh"));
   return sorted;

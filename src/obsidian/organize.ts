@@ -92,10 +92,11 @@ export class Organizer {
     const entry = this.latest;
     if (!entry) { this.dismiss(true); return; }
     const { name, changes, failed, undoing } = entry;
+    const label = this.plugin.piles().find((p) => !p.pending && p.name === name)?.label ?? name;
     const count = changes.length;
     const messages: string[] = [];
-    if (count && !undoing) messages.push(`${count} 张卡已归入「${name}」`);
-    else if (!failed.length) messages.push(`已在「${name}」中`);
+    if (count && !undoing) messages.push(`${count} 张卡已归入「${label}」`);
+    else if (!failed.length) messages.push(`已在「${label}」中`);
     if (failed.length) messages.push(`${failed.length} 张${undoing ? "撤回" : "归类"}失败`);
     this.label.setText(messages.join("，"));
     this.label.title = failed.length ? failed.map((f) => `${f.file.basename}（${f.message}）`).join("、") : `#${entry.prefix}${name}`;

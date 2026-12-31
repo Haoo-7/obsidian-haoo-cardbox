@@ -27,7 +27,6 @@
 
 /* ── 画板：占卡堆栏以上的整块 ── */
 .sk-view { --sk-shelf-h: 218px; position: relative; container: cardbox / size; }
-.sk-view.sk-no-piles { --sk-shelf-h: 88px; }
 .sk-view.sk-read-error .sk-shelf { display: none; }
 .sk-board { position: absolute; left: 0; top: 0; right: 0; bottom: var(--sk-shelf-h); outline: none; -webkit-user-select: none; user-select: none; }
 .sk-viewport {
@@ -43,7 +42,7 @@
 .sk-content { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; transform: translate(var(--vx, 0), var(--vy, 0)) scale(var(--z, 1)); }
 .sk-zoom { position: absolute; right: 14px; top: 20px; font-family: var(--font-monospace); font-size: 12px; color: var(--text-muted); pointer-events: none; }
 .sk-picker-foot button:not(.sk-i-tool) { height: 30px; border-radius: 8px; font-size: var(--font-ui-small); }
-.sk-picker-field span, .sk-f-name span, .sk-shelf-empty span { display: flex; }
+.sk-picker-field span, .sk-f-name span { display: flex; }
 .sk-f-name svg { width: 16px; height: 16px; }
 .sk-view button:disabled { opacity: .55; cursor: default; }
 .sk-board.sk-drop-over .sk-viewport { box-shadow: inset 0 0 0 2px var(--sk-sel); }
@@ -124,67 +123,161 @@
 .sk-broken-why { color: var(--text-muted); font-size: var(--font-ui-small); }
 
 
-/* ── 卡堆栏：画板下面一条底座，一排文件夹，太多时横向滚动 ── */
-.sk-shelf { position: absolute; left: 0; right: 0; bottom: 0; height: var(--sk-shelf-h); z-index: 3; background: color-mix(in srgb, var(--text-normal) 3%, var(--background-primary)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-normal) 8%, transparent); }
-.sk-strip { display: flex; gap: 26px; height: 100%; padding: 48px 24px 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
-.sk-no-piles .sk-strip { padding: 0 20px 12px; }
-.sk-shelf-empty { display: flex; align-items: center; gap: 10px; color: var(--text-muted); font-size: var(--font-ui-small); overflow-wrap: anywhere; }
-.sk-folder { position: relative; flex: 0 0 190px; width: 190px; height: 140px; cursor: pointer; }
-.sk-f-back, .sk-f-front { position: absolute; left: 0; width: 190px; transition: filter 260ms, transform 320ms cubic-bezier(.2, .8, .2, 1); }
-.sk-f-cards { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
-.sk-f-back, .sk-f-front {
-  --fc: #e9eaee;
-  --f-back: color-mix(in srgb, var(--fc) 82%, black); --f-top: color-mix(in srgb, var(--fc) 72%, white); --f-bot: var(--fc);
-  --f-line: color-mix(in srgb, black 10%, transparent); --f-ink: color-mix(in srgb, black 82%, var(--fc)); --f-ink-soft: color-mix(in srgb, black 52%, var(--fc));
+/* ── 卡堆栏：左上页签、扇形卡面与固定底边的磨砂前片 ── */
+.sk-shelf {
+  position: absolute; left: 0; right: 0; bottom: 0; height: var(--sk-shelf-h); z-index: 3;
+  background: var(--background-primary);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-normal) 8%, transparent);
 }
-.sk-f-back[data-ink="light"], .sk-f-front[data-ink="light"] {
-  --f-back: color-mix(in srgb, var(--fc) 70%, black); --f-top: color-mix(in srgb, var(--fc) 62%, white);
-  --f-line: color-mix(in srgb, white 9%, transparent); --f-ink: color-mix(in srgb, white 92%, var(--fc)); --f-ink-soft: color-mix(in srgb, white 62%, var(--fc));
+.sk-strip {
+  display: flex; align-items: center; gap: 10px; height: 100%; padding: 0 24px;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
 }
-.sk-f-back { top: 0; z-index: 1; height: 140px; border-radius: 14px; background: var(--f-back); box-shadow: inset 0 0 0 1px var(--f-line), 0 18px 30px -16px color-mix(in srgb, black 45%, transparent); }
-.sk-f-back::before, .sk-f-back::after { content: ""; position: absolute; top: 9px; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--f-ink) 28%, transparent); }
-.sk-f-back::before { left: 14px; width: 22px; }
-.sk-f-back::after { left: 41px; width: 13px; }
+.sk-folder-shell, .sk-lip {
+  --fc: #f2f2f2;
+  --f-back: color-mix(in srgb, var(--fc) 93%, black);
+  --f-ink: color-mix(in srgb, var(--fc) 4%, black);
+  --f-ink-soft: color-mix(in srgb, var(--fc) 44%, black);
+  --f-edge: rgba(255,255,255,.85);
+  --f-size: 12.5px;
+  --f-meta: 11.75px;
+  width: 190px; height: 138px; font-family: var(--font-interface);
+}
+.sk-folder-shell[data-ink="light"], .sk-lip[data-ink="light"] {
+  --f-back: color-mix(in srgb, var(--fc) 74%, black);
+  --f-ink: color-mix(in srgb, var(--fc) 4%, white);
+  --f-ink-soft: color-mix(in srgb, var(--fc) 32%, white);
+  --f-edge: rgba(255,255,255,.27);
+}
+.sk-folder-shell {
+  position: relative; flex: none; isolation: isolate; transition: opacity 200ms; user-select: none;
+}
+.sk-f-back {
+  position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible;
+  fill: var(--f-back); stroke: transparent; stroke-width: 1.4; pointer-events: none;
+  transition: fill 170ms, stroke 170ms;
+}
+.sk-f-cards { position: absolute; inset: 0; z-index: 1; overflow: hidden; border-radius: 17px; pointer-events: none; }
+.sk-f-cards .sk-peek {
+  --lift: 9px;
+  transition: transform 510ms cubic-bezier(.22,.68,.32,1.1);
+}
+.sk-f-cards .sk-peek:last-child { --lift: 12px; }
+.sk-thumbnail {
+  position: absolute; inset: 0 0 auto; height: 140px; border-radius: 16px; overflow: hidden;
+  background: var(--face); color: var(--ink); filter: brightness(var(--sk-dim));
+  box-shadow: 0 0 0 1px rgba(0,0,0,.06), 0 2px 7px rgba(0,0,0,.1), 0 5px 17px rgba(0,0,0,.11);
+}
+.sk-thumbnail .sk-title {
+  margin: 19px 12px 0; font-size: 20px; line-height: 26px; text-align: center;
+}
+.sk-thumbnail::after {
+  content: ""; display: block; margin: 10px auto 0; width: 30px; height: 2px;
+  background: var(--rule); opacity: .7;
+}
+.sk-thumbnail img {
+  position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: cover; background: var(--face);
+}
 .sk-f-front {
-  top: 36px; z-index: 3; height: 104px;
-  clip-path: path("M0 32 Q0 18 14 18 L96 18 Q106 18 112 10 L118 3 Q121 0 128 0 L176 0 Q190 0 190 14 L190 90 Q190 104 176 104 L14 104 Q0 104 0 90 Z");
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--f-top) 84%, transparent) 0%, color-mix(in srgb, var(--f-bot) 97%, transparent) 62%);
-  -webkit-backdrop-filter: blur(9px) saturate(1.1); backdrop-filter: blur(9px) saturate(1.1);
+  position: absolute; inset: auto 0 0; height: 76px; z-index: 2; border-radius: 17px; color: var(--f-ink);
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--fc) 66%, transparent), var(--fc) 48%);
+  -webkit-backdrop-filter: blur(9px) saturate(1.12);
+  backdrop-filter: blur(9px) saturate(1.12);
+  box-shadow: inset 0 .8px 0 var(--f-edge), inset 0 0 0 .75px rgba(0,0,0,.055),
+              0 -3px 9px -4px rgba(0,0,0,.08), 0 2px 6px -3px rgba(0,0,0,.08);
+  transition: height 220ms cubic-bezier(.2,.75,.25,1);
 }
-.sk-f-front > svg { position: absolute; inset: 0; overflow: visible; }
-.sk-f-name { position: absolute; left: 16px; bottom: 32px; max-width: 158px; white-space: nowrap; font-size: 14px; font-weight: 550; color: var(--f-ink); display: flex; align-items: center; gap: 5px; }
+.sk-f-name, .sk-f-count {
+  position: absolute; left: 12px; right: 12px; line-height: 17px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sk-f-name {
+  bottom: 26px; font-size: var(--f-size); font-weight: 500; letter-spacing: -.02em;
+  display: flex; align-items: center; gap: 4px;
+}
 .sk-f-name span:last-child { display: block; overflow: hidden; text-overflow: ellipsis; }
-.sk-f-count { position: absolute; left: 16px; bottom: 14px; font-family: var(--font-monospace); font-size: 11px; color: var(--f-ink-soft); }
-.sk-folder .sk-folder-hit, .sk-folder .sk-folder-hit:hover {
-  position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; border-radius: 14px;
-  border: 0; padding: 0; background: transparent; box-shadow: none; cursor: pointer;
-  transition: box-shadow 100ms ease-out;
+.sk-f-count { bottom: 9.5px; color: var(--f-ink-soft); font-size: var(--f-meta); font-variant-numeric: tabular-nums; }
+.sk-view .sk-folder-hit, .sk-view .sk-folder-hit:hover, .sk-view .sk-folder-hit:active {
+  position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; border-radius: 17px;
+  border: 0; padding: 0; background: transparent; color: var(--text-normal); box-shadow: none; cursor: pointer;
 }
-.sk-folder .sk-folder-hit:active { box-shadow: inset 0 3px 12px rgba(0,0,0,.13); }
-.sk-view .sk-folder .sk-folder-hit:focus-visible { outline: none; }
-.sk-folder:has(.sk-folder-hit:focus-visible) .sk-f-back { outline: 2px solid var(--sk-sel); outline-offset: 3px; }
-.sk-folder { transition: opacity 240ms; }
+.sk-view .sk-folder-hit:focus-visible { outline: none; }
+.sk-folder-shell:has(.sk-folder-hit:focus-visible) .sk-f-back,
+.sk-folder.is-target .sk-f-back { stroke: var(--sk-sel); stroke-width: 2; }
 .sk-folder.is-open .sk-peek, .sk-folder.is-flying .sk-peek,
 .sk-folder.is-flying .sk-f-front, .sk-folder.is-receiving .sk-f-front { visibility: hidden; }
-.sk-folder:where(:not(:has(button:disabled))):hover .sk-f-front { transform: translateY(3px); }
-.sk-folder:has(.sk-folder-hit:disabled) { opacity: .52; cursor: default; }
-.sk-folder:where(:has(.sk-folder-hit:active)) .sk-f-front { transform: translateY(6px); transition-duration: 90ms; }
-.sk-folder.is-open .sk-f-front { transform: translateY(6px); }
+.sk-folder:has(.sk-folder-hit:disabled) { opacity: .52; }
 .sk-folder.is-dim:not(.is-target, .is-flying, .is-receiving, :hover, :focus-within) { opacity: .66; }
-.sk-folder.is-target .sk-f-back {
-  box-shadow: 0 0 0 2px var(--sk-sel), 0 18px 32px -13px color-mix(in srgb, black 45%, transparent);
+@media (prefers-reduced-motion: no-preference) {
+  .sk-view:not(.sk-picking) .sk-folder:not(.is-target, .is-receiving):is(:hover, :has(:focus-visible)) .sk-peek {
+    transform: translate(var(--x), calc(var(--y) - var(--lift))) rotate(calc(var(--r) * 1.33)) scale(var(--s));
+    transition-duration: 215ms;
+  }
+  .sk-folder:not(.is-empty):is(:hover, :has(:focus-visible), .is-open) .sk-f-front { height: 69px; }
+  .sk-folder.is-target .sk-f-front, .sk-folder:has(.sk-folder-hit:active) .sk-f-front,
+  .sk-picking .sk-folder:not(.sk-pending):hover .sk-f-front { height: 65px; transition-duration: 135ms; }
 }
-.sk-folder.is-target .sk-f-front { transform: translateY(10px); }
-.sk-folder.is-target .sk-f-cards { transform: translateY(5px); }
-.sk-f-cards { transition: transform 180ms cubic-bezier(.2,.8,.2,1); }
+
+/* 末尾的虚线文件夹。编辑时只抬高夹口，输入框与按钮留在前片里。 */
+.sk-new-folder .sk-f-back {
+  fill: transparent; stroke: color-mix(in srgb, var(--text-normal) 22%, transparent); stroke-dasharray: 4.3 4.3;
+}
+.sk-new-folder:hover .sk-f-back {
+  fill: color-mix(in srgb, var(--text-normal) 5%, transparent);
+  stroke: color-mix(in srgb, var(--text-normal) 40%, transparent);
+}
+.sk-new-folder.is-editing .sk-f-back { fill: var(--f-back); stroke: transparent; }
+.sk-view .sk-new-folder .sk-folder-hit {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end;
+  padding: 0 12px 11px; gap: 4px; font-size: var(--f-size); line-height: 17px; font-weight: 500;
+  transition: opacity 100ms;
+}
+.sk-new-folder .sk-folder-hit span:first-child { display: flex; margin-left: -2px; }
+.sk-new-folder .sk-folder-hit svg { width: 17px; height: 17px; stroke-width: 2.1px; }
+.sk-new-folder.is-editing .sk-folder-hit { opacity: 0; pointer-events: none; }
+.sk-new-folder .sk-f-front {
+  pointer-events: none; opacity: 0;
+  transition: height 330ms cubic-bezier(.22,.68,.32,1.1), opacity 170ms;
+}
+.sk-new-folder.is-editing .sk-f-front { pointer-events: auto; opacity: 1; height: 95px; }
+.sk-folder-form {
+  position: absolute; inset: auto 12px 10px; display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin: 0;
+  opacity: 0; transition: opacity 100ms;
+}
+.sk-new-folder.is-editing .sk-folder-form { opacity: 1; transition: opacity 185ms 100ms; }
+.sk-view .sk-folder-form input[type="text"], .sk-view .sk-folder-form button {
+  width: 100%; min-width: 0; height: 34px; padding: 0 5px; border: none; border-radius: 12px;
+  background: color-mix(in srgb, var(--f-ink) 5%, transparent); color: var(--f-ink);
+  font-family: inherit; font-size: var(--f-size); line-height: 1.2; box-shadow: none;
+}
+.sk-view .sk-folder-form input[type="text"] {
+  grid-column: 1 / -1; padding: 0 10px; background: color-mix(in srgb, var(--f-ink) 7%, transparent);
+  user-select: text; caret-color: var(--f-ink);
+}
+.sk-folder-form input::placeholder { color: var(--f-ink-soft); }
+.sk-view .sk-folder-form input[type="text"]:focus {
+  outline: none; box-shadow: inset 0 0 0 .75px color-mix(in srgb, var(--f-ink) 9%, transparent);
+}
+.sk-view .sk-folder-form input[type="text"][aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--text-error); }
+.sk-view .sk-folder-form button { font-weight: 500; cursor: pointer; }
+.sk-view .sk-folder-form button[type="submit"] { background: var(--f-ink); color: var(--fc); }
+.sk-view .sk-folder-form button:disabled { cursor: default; opacity: 1; }
+.sk-view .sk-folder-form button:hover:not(:disabled) { opacity: .86; }
+.sk-view .sk-folder-form button:active:not(:disabled) { opacity: .7; }
+@supports (corner-shape: superellipse(1.35)) {
+  .sk-f-front { border-radius: 17.5px; corner-shape: superellipse(1.35); }
+  .sk-view .sk-folder-form input[type="text"], .sk-view .sk-folder-form button {
+    border-radius: 13.5px; corner-shape: superellipse(1.28);
+  }
+}
 
 /* 浮层跨过画板与卡堆栏两个滚动区域，夹口仍盖在卡片前面。 */
 .sk-view:has(> .sk-carried) .sk-l-port { visibility: hidden; }
 .sk-flight { position: absolute; top: 0; left: 0; z-index: 5; pointer-events: none; }
 .sk-flight-edge { position: absolute; left: 0; top: 0; width: 100cqw; height: 100cqh; }
 .sk-flight .sk-card, .sk-flight .sk-lip, .sk-carried { pointer-events: none; transition: none; }
-.sk-flight .sk-top-paper { z-index: 1; }
-.sk-flight .sk-lip { position: absolute; top: 0; left: 0; z-index: 2; transform-origin: 0 0; }
+.sk-flight .sk-lip { position: absolute; top: 0; left: 0; z-index: 4; transform-origin: 0 0; }
 .sk-choice.is-flying { opacity: 0; }
 .sk-view .sk-card.sk-carried { z-index: 6; }
 .sk-carried .sk-in { transition: transform 100ms ease-out; }
@@ -267,8 +360,7 @@
 .sk-destination .sk-new-pile { flex: none; font-size: var(--font-ui-small); }
 .sk-destination .clickable-icon { margin-left: auto; }
 .sk-picking .sk-folder-hit:not(:disabled) { cursor: copy; }
-.sk-picking .sk-shelf-empty { display: none; }
-.sk-picking .sk-folder:where(:not(.sk-pending)):hover .sk-f-front { transform: translateY(8px); }
+.sk-picking .sk-new-folder { display: none; }
 
 /* 归类已生效。浮条只占一行，鼠标移入或键盘停留时保留撤回入口。 */
 .sk-undo {
@@ -303,14 +395,11 @@
 }
 @container cardbox (max-height: 580px) or (max-width: 470px) {
   .sk-board, .sk-shelf, .sk-layer, .sk-undo { --sk-shelf-h: 152px; }
-  .sk-no-piles .sk-board, .sk-no-piles .sk-shelf, .sk-no-piles .sk-layer, .sk-no-piles .sk-undo { --sk-shelf-h: 68px; }
-  .sk-strip { padding: 26px 12px 0; gap: 14px; }
-  .sk-no-piles .sk-strip { padding: 0 14px 8px; }
-  .sk-folder { zoom: .75; }
+  .sk-strip { padding-inline: 12px; gap: 8px; }
+  .sk-folder-shell { zoom: .75; }
+  .sk-folder-shell, .sk-lip { --f-size: 16px; --f-meta: 14px; }
   .sk-destination { height: 36px; }
-  .sk-picking .sk-strip { padding-top: 36px; }
-  .sk-f-name { font-size: 17px; }
-  .sk-f-count { font-size: 14.75px; }
+  .sk-picking .sk-strip { padding-top: 32px; }
   .sk-picker-head, .sk-picker-foot { min-height: 0; padding-block: 6px; }
 }
 @container cardbox (max-width: 320px) {
@@ -321,8 +410,8 @@
 }
 @container cardbox (max-height: 400px) {
   .sk-board, .sk-shelf, .sk-layer, .sk-undo { --sk-shelf-h: 120px; }
-  .sk-folder { zoom: .58; }
-  .sk-strip { padding-top: 22px; }
+  .sk-folder-shell { zoom: .58; }
+  .sk-strip { gap: 7px; }
   .sk-grid { padding-block: 12px; row-gap: 24px; }
 }
 
@@ -468,8 +557,7 @@
 .sk-view .sk-palette-auto:hover, .sk-view .sk-palette-auto.is-active { background: var(--background-modifier-hover); color: var(--text-normal); box-shadow: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .sk-view .sk-card, .sk-view .sk-card .sk-in, .sk-view .sk-f-front, .sk-view .sk-f-back, .sk-view .sk-f-cards,
-  .sk-view .sk-layer { transition: opacity 150ms; }
+  .sk-view .sk-card, .sk-view .sk-card .sk-in, .sk-view .sk-folder-shell .sk-f-front, .sk-view .sk-f-back,
+  .sk-view .sk-folder-shell .sk-folder-form, .sk-view .sk-layer { transition: opacity 150ms; }
   .sk-view .sk-card .sk-in { transform: rotateY(var(--fy, 0deg)); }
-  .sk-view .sk-folder .sk-f-front, .sk-view .sk-folder .sk-f-cards { transform: none; }
 }

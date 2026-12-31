@@ -1,4 +1,6 @@
-/** 毫秒。整组卡片共享同一段错峰时间，卡片再多也只用半秒左右。 */
+export type FolderAnimation = "staggered" | "quick";
+
+/** 毫秒。快速展开和夹口预览共用半秒左右的时间。 */
 export const time = {
   press: 90,
   exit: 140,

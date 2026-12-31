@@ -6,9 +6,11 @@ import { Follow } from "./obsidian/follow";
 import { SettingsTab } from "./obsidian/settings";
 import { BoardView, VIEW_TYPE } from "./obsidian/view";
 import { excerptOf, snapshot } from "./obsidian/vault";
+import type { FolderAnimation } from "./ui/motion";
 
 export interface Settings {
   domainPrefix: string;
+  folderAnimation: FolderAnimation;
   /** 所有文件夹的默认颜色；null = 跟着主题（浅色雾白，深色石墨）。 */
   folderColor: string | null;
   /** 单独换过色的文件夹：卡堆名 → 颜色。 */
@@ -16,7 +18,9 @@ export interface Settings {
   /** 手动创建的文件夹，按领域前缀隔离，清空后仍可接收卡片。 */
   folders: { prefix: string; label: string }[];
 }
-const DEFAULTS: Settings = { domainPrefix: "domain/", folderColor: null, folderColors: {}, folders: [] };
+const DEFAULTS: Settings = {
+  domainPrefix: "domain/", folderAnimation: "staggered", folderColor: null, folderColors: {}, folders: [],
+};
 
 /**
  * 插件入口：注册画板视图；带 skeuo-board 的笔记默认用画板打开；维护整个库的笔记快照，给卡片和卡堆用。
@@ -39,6 +43,7 @@ export default class HaooCardbox extends Plugin {
     const saved = (await this.loadData()) as Partial<Settings> | null;
     this.settings = {
       ...DEFAULTS, ...saved, folderColors: { ...saved?.folderColors },
+      folderAnimation: saved?.folderAnimation === "quick" ? "quick" : DEFAULTS.folderAnimation,
       folders: Array.isArray(saved?.folders)
         ? saved.folders.filter((f) => typeof f?.prefix === "string" && typeof f.label === "string")
         : [],
@@ -212,6 +217,11 @@ export default class HaooCardbox extends Plugin {
   async setPrefix(v: string): Promise<void> {
     await this.editSettings((s) => { s.domainPrefix = v.trim().replace(/^#/, "") || DEFAULTS.domainPrefix; });
     this.scheduleRebuild();
+  }
+
+  async setFolderAnimation(value: string): Promise<void> {
+    if (value !== "staggered" && value !== "quick") return;
+    await this.editSettings((s) => { s.folderAnimation = value; });
   }
 
   scheduleRebuild(): void {

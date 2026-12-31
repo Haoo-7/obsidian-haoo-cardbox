@@ -5,9 +5,10 @@ import { SWATCHES } from "../core";
 
 const PREFIX_DESC = "带这个前缀的标签就是领域，一个领域一个卡堆。比如前缀是 domain/，标签 #domain/辽宋夏金元 就进「辽宋夏金元」那一堆。";
 const FOLDER_COLOR_DESC = "没有单独换过颜色的文件夹都用这种。跟着主题：浅色主题雾白，深色主题石墨。";
+const ANIMATION_OPTIONS = { staggered: "逐张飞出", quick: "快速展开" };
 
 /**
- * 设置页：领域标签的前缀、文件夹的颜色。
+ * 设置页：领域标签的前缀、文件夹的展开动画和颜色。
  * Obsidian 1.13 起走声明式的 getSettingDefinitions()，设置项才能被设置搜索找到；
  * 1.13 以前仍然走命令式的 display()，所以两个实现要一起改。
  */
@@ -29,6 +30,10 @@ export class SettingsTab extends PluginSettingTab {
         type: "group",
         heading: "文件夹",
         items: [
+          {
+            name: "展开动画",
+            control: { type: "dropdown", key: "folderAnimation", options: ANIMATION_OPTIONS },
+          },
           {
             name: "默认颜色",
             desc: FOLDER_COLOR_DESC,
@@ -57,16 +62,15 @@ export class SettingsTab extends PluginSettingTab {
     ];
   }
 
-  /**
-   * 声明式控件只认 key，不会调用插件的方法。把两个键接到原来的 setPrefix / setDefaultColor 上，
-   * 保存设置、重算卡堆、重画卡堆栏这些副作用才不会丢。
-   */
+  /** 声明式控件和旧版设置页共用插件的保存逻辑。 */
   getControlValue(key: string): unknown {
+    if (key === "folderAnimation") return this.plugin.settings.folderAnimation;
     if (key === "folderColor") return this.plugin.settings.folderColor ?? "";
     if (requireApiVersion("1.13.0")) return super.getControlValue(key);
     return undefined;
   }
   async setControlValue(key: string, value: unknown): Promise<void> {
+    if (key === "folderAnimation" && typeof value === "string") return this.plugin.setFolderAnimation(value);
     if (key === "domainPrefix" && typeof value === "string") return this.plugin.setPrefix(value);
     if (key === "folderColor" && typeof value === "string") return this.plugin.setDefaultColor(value || null, true);
     if (requireApiVersion("1.13.0")) return super.setControlValue(key, value);
@@ -89,6 +93,12 @@ export class SettingsTab extends PluginSettingTab {
       .addText((t) => t.setPlaceholder("例如 domain/").setValue(s.domainPrefix).onChange((v) => void plugin.setPrefix(v)));
 
     new Setting(el).setName("文件夹").setHeading();
+
+    new Setting(el)
+      .setName("展开动画")
+      .addDropdown((d) => d.addOptions(ANIMATION_OPTIONS)
+        .setValue(s.folderAnimation)
+        .onChange((v) => void plugin.setFolderAnimation(v)));
 
     new Setting(el)
       .setName("默认颜色")

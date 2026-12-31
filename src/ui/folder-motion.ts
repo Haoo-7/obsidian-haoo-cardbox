@@ -1,9 +1,17 @@
 import type { Point } from "../core";
 import { CARD_H, CARD_W, pose, resetTilt, tilter } from "./card";
 import { ease, reducedMotion, time } from "./motion";
+import type { FolderAnimation } from "./motion";
 import type { Spread } from "./spread";
 
 const PEEK_SCALE = 88 / CARD_W;
+const staggerEase = "cubic-bezier(.2,.8,.2,1)";
+const quickDelay = time.fan - time.spread;
+const flightTiming = {
+  staggered: { rise: 200, travel: time.spread, step: 18, maxDelay: 360, start: staggerEase, glide: staggerEase },
+  quick: { rise: time.exit, travel: time.spread - time.exit, step: 12, maxDelay: quickDelay, start: ease.in, glide: ease.out },
+  fold: { rise: time.press, travel: time.turn - time.press, step: 8, maxDelay: quickDelay, start: ease.smooth, glide: ease.out },
+};
 
 /** 190 × 138 的夹口里，先居中，再左右让位，第三张压在最前面。 */
 const PEEKS = [
@@ -73,7 +81,11 @@ export class FolderMotion {
   private flights = new Map<HTMLElement, Flight>();
   private resize?: ResizeObserver;
 
-  constructor(private root: HTMLElement, private onIdle: () => void) {}
+  constructor(
+    private root: HTMLElement,
+    private folderAnimation: () => FolderAnimation,
+    private onIdle: () => void,
+  ) {}
 
   get busy(): boolean { return this.flights.size > 0; }
 
@@ -154,10 +166,11 @@ export class FolderMotion {
       this.finish(anchor);
     }
 
-    // 一组共享错峰预算。即使是满屏纸卡，最后一张也在 540ms 内落定。
-    const interval = Math.min(outgoing ? 12 : 8, (time.fan - time.spread) / Math.max(1, buttons.length - 1));
-    const duration = outgoing ? time.spread : time.turn;
-    const rise = outgoing ? time.exit : time.press;
+    // 逐张版先从夹口抽出，再散到各自的格子。快速版把错峰压进整组时长内。
+    const mode = outgoing ? this.folderAnimation() : "fold";
+    const { rise, travel, step, maxDelay, start, glide } = flightTiming[mode];
+    const interval = Math.min(step, maxDelay / Math.max(1, buttons.length - 1));
+    const duration = rise + travel;
     const total = duration + interval * (buttons.length - 1);
     if (elapsed >= total) return;
     const stage = this.root.createDiv({ cls: "sk-flight", attr: { "aria-hidden": "true" } });
@@ -177,10 +190,13 @@ export class FolderMotion {
     const edge = `inset(${area.top - root.top}px 0px ${root.bottom - area.bottom}px 0px)`;
     cards.forEach(({ card, out, index, clipped }, i) => {
       const home = homes[index] ?? hidden;
-      // 从夹口抬起时已经朝最终格子分开，改列数也不会打乱方向。
+      // 逐张版在夹口轮流错开五个起点，快速版沿目标格子的方向抬起。
       const target = targets[i].rect;
       const lateral = (target.left + target.width / 2 - folder.left - folder.width / 2) / area.width;
-      const above = at(31 + lateral * 100, -52, lateral * 6, .76);
+      const slot = i % 5 - 2;
+      const above = mode === "staggered"
+        ? at(28 + slot * 16, -60, slot * 3, .8)
+        : at(31 + lateral * 100, -52, lateral * 6, .76);
       const parent = clipped ? stage.createDiv({ cls: "sk-flight-edge" }) : stage;
       const paper = parent.appendChild(card.cloneNode(true) as HTMLElement);
       paper.removeClass("is-sel");
@@ -198,7 +214,7 @@ export class FolderMotion {
           direction: outgoing ? "normal" : "reverse", fill: "both",
         } as const;
         animations.push(
-          face.animate([{ opacity: 1, height: "140px" }, { opacity: 0, height: CARD_H + "px" }], { ...swap, easing: ease.out }),
+          face.animate([{ opacity: 1, height: "140px" }, { opacity: 0, height: CARD_H + "px" }], { ...swap, easing: glide }),
           surface.animate([{ opacity: 0 }, { opacity: 1, offset: .4 }, { opacity: 1 }], swap),
         );
       }
@@ -206,14 +222,14 @@ export class FolderMotion {
         // 按屏幕坐标裁切，边界跟随第二段飞行收紧，交接给网格时不会盖住工具条或突然切掉半张纸。
         const full = "inset(0px)";
         animations.push(parent.animate([
-          { clipPath: outgoing ? full : edge, easing: ease.out },
-          { clipPath: full, offset: turn, easing: ease.out },
+          { clipPath: outgoing ? full : edge, easing: glide },
+          { clipPath: full, offset: turn, easing: glide },
           { clipPath: outgoing ? edge : full },
         ], timing));
       }
       animations.push(paper.animate([
-        { transform: outgoing ? home : out, easing: outgoing ? ease.in : ease.smooth },
-        { transform: above, offset: turn, easing: ease.out },
+        { transform: outgoing ? home : out, easing: start },
+        { transform: above, offset: turn, easing: glide },
         { transform: outgoing ? out : home },
       ], timing));
     });
@@ -224,7 +240,7 @@ export class FolderMotion {
       paper.style.zIndex = String(i + 1);
       const frames = [{ transform: hidden }, { transform: homes[i] }];
       animations.push(paper.animate(outgoing ? frames.reverse() : frames,
-        { duration: rise, delay: outgoing ? 0 : total - rise, endDelay: outgoing ? total - rise : 0, fill: "both", easing: ease.out }));
+        { duration: rise, delay: outgoing ? 0 : total - rise, endDelay: outgoing ? total - rise : 0, fill: "both", easing: glide }));
     });
     animations.push(copy.animate([
       { height: front.win.getComputedStyle(front).height },

@@ -3,6 +3,7 @@ import { SWATCHES, domainName, validDomain } from "../core";
 import type { Pile, Swatch, VaultNote } from "../core";
 import type { DropTarget } from "./canvas";
 import { ease, reducedMotion, time, transitionSurface } from "./motion";
+import type { FolderAnimation } from "./motion";
 import { Folder, NewFolder, paintFolder } from "./folder";
 import { FolderMotion } from "./folder-motion";
 import { Spread, pileKey } from "./spread";
@@ -11,6 +12,7 @@ export interface ShelfHost {
   piles(): Pile[];
   cards(): VaultNote[];
   prefix(): string;
+  folderAnimation(): FolderAnimation;
   setFolder(label: string, keep: boolean): Promise<void>;
   onBoard(path: string): boolean;
   drop(paths: string[], target?: DropTarget, keepOpen?: boolean): HTMLElement[];
@@ -39,7 +41,9 @@ export class Shelf {
   private picker?: { row: HTMLElement; filter(): void; choose(name: string): void; cancel(): void };
 
   constructor(readonly root: HTMLElement, readonly host: ShelfHost) {
-    this.motion = new FolderMotion(root, () => { if (this.needsRender) this.render(); });
+    this.motion = new FolderMotion(root, () => host.folderAnimation(), () => {
+      if (this.needsRender) this.render();
+    });
     this.bar = root.createDiv({ cls: "sk-shelf" });
     this.strip = this.bar.createDiv({ cls: "sk-strip" });
     this.creator = new NewFolder(this.strip, this);

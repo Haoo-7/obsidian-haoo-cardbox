@@ -58,6 +58,7 @@ export class BoardView extends TextFileView {
       piles: () => this.plugin.piles(),
       cards: () => this.plugin.cards(),
       prefix: () => this.plugin.settings.domainPrefix,
+      folderAnimation: () => this.plugin.settings.folderAnimation,
       setFolder: (label, keep) => this.plugin.setFolder(label, keep),
       onBoard: (p) => !!this.parsed && this.canvas.has(p),
       drop: (paths, target, keepOpen) => this.addNotes(paths, target, keepOpen),

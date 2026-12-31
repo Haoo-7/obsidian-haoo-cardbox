@@ -1,5 +1,6 @@
 import { setTooltip } from "obsidian";
 import { SWATCHES, normalizeHex } from "../core";
+import { transitionSurface } from "./motion";
 
 /**
  * 卡片颜色：右键卡片后在指针旁边弹出的一条色卡，七种卡纸加「跟类型」。
@@ -18,6 +19,7 @@ export function openCardPalette(
   pick: (hex: string | null) => void,
 ): void {
   dispose?.();
+  root.querySelector(".sk-palette[inert]")?.remove();
   const box = root.createDiv({ cls: "sk-palette", attr: { role: "dialog", "aria-label": "卡片颜色" } });
   const now = current ? normalizeHex(current) : null;
 
@@ -48,7 +50,10 @@ export function openCardPalette(
   const top = under ? a.bottom - r.top + 8 : a.top - r.top - h - 8;
   box.style.left = `${left}px`;
   box.style.top = `${Math.max(8, top)}px`;
+  box.style.transformOrigin = `${Math.max(0, Math.min(w, a.left + a.width / 2 - r.left - left))}px ${under ? "top" : "bottom"}`;
   box.removeClass("is-measuring");
+  const offset = under ? -5 : 5;
+  transitionSurface(box, offset);
 
   // 画板可能开在独立的弹出窗口里：监听和计时都跟着它自己的 document / window 走。
   const doc = box.doc, win = box.win;
@@ -57,7 +62,8 @@ export function openCardPalette(
     root.focus({ preventScroll: true });
   };
   const off = () => {
-    box.remove();
+    win.clearTimeout(attach);
+    transitionSurface(box, offset, () => box.remove());
     doc.removeEventListener("pointerdown", outside, true);
     doc.removeEventListener("keydown", key, true);
     root.removeEventListener("wheel", wheel);
@@ -74,7 +80,7 @@ export function openCardPalette(
   const wheel = () => off();
   dispose = off;
   // 打开它的那一下还在冒泡，等一等再听外面。
-  win.setTimeout(() => {
+  const attach = win.setTimeout(() => {
     doc.addEventListener("pointerdown", outside, true);
     doc.addEventListener("keydown", key, true);
     root.addEventListener("wheel", wheel, { passive: true });

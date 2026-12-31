@@ -1,5 +1,5 @@
 import type { BoardCanvas, Item } from "./canvas";
-import { pose, resetTilt, settle, tilter } from "./card";
+import { pose, resetTilt, tilter } from "./card";
 import { PaperHand } from "./folder-motion";
 
 export const MIN_ZOOM = 0.35;
@@ -52,7 +52,7 @@ export function bindCard(c: BoardCanvas, it: Item): void {
       group.forEach((g, i) => {
         if (!overShelf) { g.node.x = start[i][0] + dx; g.node.y = start[i][1] + dy; }
         g.el.toggleClass("is-drag", !overShelf);
-        pose(g.el, g.node, 0);
+        pose(g.el, g.node);
       });
       c.links.render();
       // 拖到卡堆时只归类。不要让之前排队的自动保存写入拖动途中的坐标。
@@ -84,9 +84,8 @@ export function bindCard(c: BoardCanvas, it: Item): void {
             g.node.y = Math.round(start[i][1] + (ev.clientY - e.clientY) / c.view.zoom);
           }
           g.el.removeClass("is-drag");
-          pose(g.el, g.node, 0);
-          if (placed) settle(g.el);
-          else resetTilt(g.el);
+          pose(g.el, g.node);
+          resetTilt(g.el);
         });
         c.links.render();
         if (placed) c.host.changed();

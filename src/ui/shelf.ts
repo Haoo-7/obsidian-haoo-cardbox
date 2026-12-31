@@ -2,7 +2,7 @@ import { Menu, Notice, setIcon } from "obsidian";
 import { SWATCHES, domainName, validDomain } from "../core";
 import type { Pile, Swatch, VaultNote } from "../core";
 import type { DropTarget } from "./canvas";
-import { reducedMotion } from "./card";
+import { ease, reducedMotion, time, transitionSurface } from "./motion";
 import { Folder, NewFolder, paintFolder } from "./folder";
 import { FolderMotion } from "./folder-motion";
 import { Spread, pileKey } from "./spread";
@@ -45,6 +45,7 @@ export class Shelf {
     this.creator = new NewFolder(this.strip, this);
     this.paint();
     this.layer = root.createDiv({ cls: "sk-layer" });
+    this.layer.style.opacity = "0";
     this.strip.onscroll = () => this.motion.checkAnchors();
     root.addEventListener("pointerdown", (e) => {
       if (!this.creator.el.contains(e.target as Node)) this.creator.cancel();
@@ -122,11 +123,11 @@ export class Shelf {
       const r = positions[i];
       if (!r.width || r.right < strip.left || r.left > strip.right) return;
       if (old === undefined) {
-        if (pile.count && !reduced) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
+        if (pile.count && !reduced) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: time.move, easing: ease.out });
       } else if (old !== r.left && !reduced) {
         const dx = (old - r.left) * 190 / r.width;
         el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }],
-          { duration: 280, easing: "cubic-bezier(.2,.8,.2,1)" });
+          { duration: time.move, easing: ease.out });
       }
     });
   }
@@ -151,14 +152,13 @@ export class Shelf {
     this.creator.cancel();
     this.cancelPick(false);
     if (!this.spread) {
-      this.fade?.cancel();
       this.layer.empty();
       this.layer.inert = false;
       this.returnTo = this.root.querySelector<HTMLElement>(".sk-add:focus, .sk-folder-hit:focus") ?? undefined;
       this.root.addClass("sk-spread-open");
       this.root.querySelector(".sk-board")?.setAttribute("inert", "");
       this.spread = new Spread(this);
-      this.fade = this.layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: reducedMotion(this.root) ? 150 : 230 });
+      this.fadeLayer(1);
     }
     this.spread.open(pile, target);
   }
@@ -181,11 +181,12 @@ export class Shelf {
 
   close(focusBoard = true): void {
     this.creator.cancel();
-    this.cancelPick(false);
+    this.cancelPick(false, focusBoard);
     if (!focusBoard) {
       this.needsRender = false;
       this.motion.stop();
       this.fade?.cancel();
+      this.layer.style.opacity = "0";
       this.layer.empty();
     }
     if (!this.spread) return;
@@ -196,14 +197,7 @@ export class Shelf {
     this.layer.inert = true;
     this.root.querySelector(".sk-board")?.removeAttribute("inert");
     if (focusBoard) {
-      const opacity = this.layer.win.getComputedStyle(this.layer).opacity;
-      this.fade?.cancel();
-      const fade = this.fade = this.layer.animate([{ opacity }, { opacity: 0 }], { duration: 150, fill: "forwards" });
-      fade.onfinish = () => {
-        if (this.fade !== fade) return;
-        this.layer.empty();
-        fade.cancel();
-      };
+      this.fadeLayer(0);
       if (this.returnTo?.isConnected && this.returnTo.isShown() && !this.returnTo.matches(":disabled")) this.returnTo.focus({ preventScroll: true });
       else if (this.root.isShown()) this.host.focusBoard();
     }
@@ -224,6 +218,7 @@ export class Shelf {
     this.motion.stop();
     const scroll = this.strip.scrollLeft;
     const prefix = this.host.prefix();
+    this.bar.querySelector(".sk-destination[inert]")?.remove();
     const row = this.bar.createDiv({ cls: "sk-destination" });
     row.createSpan({ cls: "sk-destination-title", text: `将 ${count} 张卡归入` });
     const input = row.createEl("input", {
@@ -282,13 +277,16 @@ export class Shelf {
     } };
     this.root.addClass("sk-picking");
     filter();
+    transitionSurface(row, 6);
     input.focus({ preventScroll: true });
   }
 
-  cancelPick(focus = true): boolean {
+  cancelPick(focus = true, animate = true): boolean {
     if (!this.picker) return false;
     this.root.removeClass("sk-picking");
-    this.picker.row.remove();
+    const { row } = this.picker;
+    if (animate) transitionSurface(row, 6, () => row.remove());
+    else row.remove();
     this.picker.cancel();
     this.picker = undefined;
     if (focus) this.focus();
@@ -301,7 +299,7 @@ export class Shelf {
   }
 
   dragging(on: boolean): void {
-    if (on) this.fade?.cancel();
+    if (this.root.hasClass("sk-dragging") !== on) this.fadeLayer(on ? 0 : 1);
     this.root.toggleClass("sk-dragging", on);
     if (!on) {
       this.host.clearPreview();
@@ -311,10 +309,28 @@ export class Shelf {
 
   /** 松手时先看清纸卡落入的空位，再让同一批候选卡淡回。 */
   revealDrop(): void {
-    if (!this.spread || reducedMotion(this.root)) return;
+    if (this.spread) this.fadeLayer(1, true);
+  }
+
+  /** 开合、拖出和放回都接续当前透明度，快速反向也只保留最后一次收尾。 */
+  private fadeLayer(to: 0 | 1, reveal = false): void {
+    const opacity = Number(this.layer.win.getComputedStyle(this.layer).opacity);
     this.fade?.cancel();
-    this.fade = this.layer.animate([{ opacity: 0 }, { opacity: 0, offset: .46 }, { opacity: 1 }],
-      { duration: 390, easing: "ease-in-out" });
+    this.layer.style.opacity = String(to);
+    const finish = () => {
+      if (!to && !this.spread) this.layer.empty();
+      this.fade = undefined;
+    };
+    if (reducedMotion(this.root) || (!reveal && opacity === to)) {
+      finish();
+      return;
+    }
+    const frames = reveal
+      ? [{ opacity, easing: ease.out }, { opacity: 0, offset: .2 }, { opacity: 0, offset: .5, easing: ease.out }, { opacity: 1 }]
+      : [{ opacity, easing: to ? ease.out : ease.in }, { opacity: to }];
+    const duration = reveal ? time.move * 2 : to ? time.move : time.exit;
+    const fade = this.fade = this.layer.animate(frames, { duration });
+    fade.onfinish = () => { if (this.fade === fade) finish(); };
   }
 
   overBoard(x: number, y: number): boolean {

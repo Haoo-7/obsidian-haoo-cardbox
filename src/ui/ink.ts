@@ -1,4 +1,5 @@
 import { setIcon } from "obsidian";
+import { ease, reducedMotion, time } from "./motion";
 import type { InkColor, Point, Stroke } from "../core";
 import type { BoardCanvas } from "./canvas";
 
@@ -136,6 +137,7 @@ export class Ink {
   private pad: HTMLElement;
   private ring: HTMLElement;
   private btns = new Map<InkMode, HTMLElement>();
+  private modes: HTMLElement;
   private dots: HTMLElement;
 
   constructor(private c: BoardCanvas) {
@@ -148,8 +150,8 @@ export class Ink {
     this.ring = this.pad.createDiv({ cls: "sk-i-ring" });
 
     const bar = c.root.createDiv({ cls: "sk-i-bar", attr: { role: "toolbar", "aria-label": "画板工具" } });
-    const tool = (icon: string, title: string) => {
-      const button = bar.createEl("button", { cls: "sk-i-tool clickable-icon", attr: { type: "button", "aria-label": title } });
+    const tool = (icon: string, title: string, parent: HTMLElement = bar) => {
+      const button = parent.createEl("button", { cls: "sk-i-tool clickable-icon", attr: { type: "button", "aria-label": title } });
       setIcon(button, icon);
       return button;
     };
@@ -160,13 +162,14 @@ export class Ink {
     organize.addClass("sk-organize-button");
     organize.onclick = () => c.host.organize(c.selected().filter((it) => !it.node.missing).map((it) => it.node.file));
     bar.createSpan({ cls: "sk-tool-sep" });
+    this.modes = bar.createDiv({ cls: "sk-i-modes" });
     for (const [m, icon, title] of TOOLS) {
-      const b = tool(icon, title);
+      const b = tool(icon, title, this.modes);
       b.addEventListener("click", () => { this.setMode(m); c.root.focus({ preventScroll: true }); });
       this.btns.set(m, b);
     }
-    bar.createSpan({ cls: "sk-i-sep" });
     this.dots = bar.createSpan({ cls: "sk-i-dots" });
+    this.dots.createSpan({ cls: "sk-i-sep" });
     for (const [id, name] of COLORS) {
       const d = this.dots.createEl("button", { cls: "sk-i-dot", attr: { type: "button", "aria-label": name, "data-c": id } });
       d.addEventListener("click", () => { this.setColor(id); c.root.focus({ preventScroll: true }); });
@@ -183,7 +186,11 @@ export class Ink {
   setMode(m: InkMode): void {
     this.mode = m;
     this.c.root.dataset.ink = m;
-    this.btns.forEach((b, id) => b.toggleClass("is-active", id === m));
+    this.modes.style.setProperty("--sk-active-index", String(TOOLS.findIndex(([id]) => id === m)));
+    this.btns.forEach((b, id) => {
+      b.toggleClass("is-active", id === m);
+      b.setAttribute("aria-pressed", String(id === m));
+    });
     if (m !== "select") this.c.clearSel();
     this.ring.hide();
     this.paintDots();
@@ -267,10 +274,10 @@ export class Ink {
     this.marks = this.marks.filter((M) => !list.includes(M));
     list.forEach((M) => {
       this.sel.delete(M);
-      if (!fade) return this.unmount(M);
+      if (!fade || reducedMotion(this.c.root)) return this.unmount(M);
       M.hit?.remove();
-      M.el.addClass("is-gone");
-      window.setTimeout(() => M.el.remove(), 140);
+      const exit = M.el.animate([{ opacity: 0 }], { duration: time.exit, easing: ease.out, fill: "forwards" });
+      exit.onfinish = exit.oncancel = () => M.el.remove();
     });
   }
   private adopt(M: Mark): void {

@@ -5,6 +5,7 @@ import { CARD_H, CARD_W, fillExcerpt, makeCard, paintTint, pose, settle } from "
 import { MIN_ZOOM, bindCard, bindViewport } from "./interact";
 import { Ink } from "./ink";
 import { Links } from "./links";
+import { installMotion } from "./motion";
 
 /** 画板要从视图拿的东西。画板本身不碰文件，只改 data 并通知视图。 */
 export interface CanvasHost {
@@ -48,6 +49,7 @@ export class BoardCanvas {
   private preview: HTMLElement;
 
   constructor(parent: HTMLElement, readonly host: CanvasHost) {
+    installMotion(parent);
     this.root = parent.createDiv({ cls: "sk-board" });
     this.vp = this.root.createDiv({ cls: "sk-viewport" });
     this.content = this.vp.createDiv({ cls: "sk-content" });
@@ -100,7 +102,7 @@ export class BoardCanvas {
       // 短标题已在纸面上完整显示，避免拖入卡堆时在原位另浮出一份。
       if (note && note.title.length >= 12) setTooltip(it.el, note.title, { placement: "top", delay: 650 });
     }
-    pose(it.el, node, 0);
+    pose(it.el, node);
     this.content.appendChild(it.el);
     bindCard(this, it);
     this.links.ports(it);
@@ -134,7 +136,8 @@ export class BoardCanvas {
       if (!r.width || !r.height) continue;
       const [left, top] = this.toWorld(r.left, r.top);
       // 落下后会选中新卡，给工具条里随选择出现的归类图标留位。
-      const extra = el.querySelector<HTMLElement>(".sk-organize-button")?.offsetWidth === 0 ? 32 : 0;
+      const organize = el.querySelector<HTMLElement>(".sk-organize-button");
+      const extra = organize ? Math.max(0, 32 - organize.offsetWidth) : 0;
       occupied.push({ x: left, y: top, width: (r.width + extra) / zoom, height: r.height / zoom });
     }
     let at: Point | undefined;
@@ -152,7 +155,7 @@ export class BoardCanvas {
       this.preview.empty();
       plan.forEach(() => this.preview.createDiv({ cls: "sk-card sk-ghost" }));
     }
-    plan.forEach((p, i) => pose(this.preview.children[i] as HTMLElement, p, 0));
+    plan.forEach((p, i) => pose(this.preview.children[i] as HTMLElement, p));
   }
 
   clearPreview(): void {
@@ -176,7 +179,7 @@ export class BoardCanvas {
     });
     this.host.changed();
     this.showItems(added);
-    for (const item of added) settle(item.el);
+    if (!target?.grab) for (const item of added) settle(item.el);
     return added;
   }
 

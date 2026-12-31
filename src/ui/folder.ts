@@ -1,13 +1,13 @@
 import { Notice, setIcon } from "obsidian";
 import { domainName, folderDomain, inkOf, splitTitle, validDomain } from "../core";
 import type { Pile, Swatch, VaultNote } from "../core";
-import { pose, reducedMotion } from "./card";
+import { pose } from "./card";
+import { ease, reducedMotion, time } from "./motion";
 import { peekPose } from "./folder-motion";
 import type { Shelf } from "./shelf";
 
 // 实心背板与新建入口共用一条轮廓，左上角的页签和右侧平滑相接。
 const OUTLINE = "M0 18 C0 5 5 0 18 0 H57 C73 0 73 13 89 13 H172 C185 13 190 18 190 31 V120 C190 133 185 138 172 138 H18 C5 138 0 133 0 120 Z";
-const EASE = "cubic-bezier(.22,.68,.32,1.1)";
 
 function shell(strip: HTMLElement, cls: string) {
   const el = strip.createDiv({ cls: "sk-folder-shell " + cls });
@@ -72,10 +72,10 @@ function changeCount(count: HTMLElement, text: string): void {
   count.after(old);
   const clear = { filter: "blur(0)", opacity: 1 };
   const blurred = { filter: "blur(2px)", opacity: 0 };
-  const fade = old.animate([clear, blurred], { delay: 80, duration: 110, fill: "both" });
+  const fade = old.animate([clear, blurred], { delay: time.press, duration: time.exit, fill: "both" });
   fade.onfinish = fade.oncancel = () => old.remove();
   count.setText(text);
-  count.animate([blurred, clear], { delay: 190, duration: 140, fill: "backwards" });
+  count.animate([blurred, clear], { delay: time.move, duration: time.exit, fill: "backwards" });
 }
 
 export class Folder {
@@ -124,13 +124,13 @@ export class Folder {
       const card = same ? previous.el : thumbnail(this.cards, note);
       if (same) old.delete(note.path);
       if (this.cards.children[i] !== card) this.cards.insertBefore(card, this.cards.children[i] ?? null);
-      pose(card, peekPose(i, notes.length), 0);
+      pose(card, peekPose(i, notes.length));
       if (!previous && animate) {
         // 拖入后鼠标常停在夹面上。此时卡片落点更高，仍要从前片下方升起。
         const start = this.el.matches(":hover, :has(:focus-visible)") ? "0 68px" : "0 54px";
         card.animate([{ translate: start }, { translate: "0 0" }],
-          { duration: 540, delay, fill: "backwards", easing: EASE });
-        delay += 85;
+          { duration: time.fan - (notes.length - 1) * 30, delay, fill: "backwards", easing: ease.paper });
+        delay += 30;
       }
       return { note, el: card };
     });
@@ -246,14 +246,14 @@ export class NewFolder {
     const controls = front.appendChild(this.form.cloneNode(true) as HTMLFormElement);
     const input = controls.querySelector("input")!;
     input.value = input.placeholder = "";
-    const fade = controls.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110 });
+    const fade = controls.animate([{ opacity: 1 }, { opacity: 0 }], { duration: time.exit });
     fade.onfinish = fade.oncancel = () => controls.remove();
-    const settle = { duration: 340, delay: 40, easing: EASE, fill: "backwards" } as const;
+    const settle = { duration: time.turn, delay: 40, easing: ease.paper, fill: "backwards" } as const;
     front.animate([{ height: "95px" }, { height: "76px" }], settle);
     folder.querySelector(".sk-f-name")?.animate([{ transform: "translate(10px,-35px)" }, { transform: "none" }], settle);
     folder.querySelector(".sk-f-count")?.animate([{ opacity: 0, filter: "blur(2px)" }, { opacity: 1, filter: "blur(0)" }],
-      { duration: 160, delay: 280, fill: "backwards" });
+      { duration: time.exit, delay: 280, fill: "backwards" });
     this.el.animate([{ opacity: 0, transform: "translateX(-30px)" }, { opacity: 1, transform: "none" }],
-      { duration: 360, delay: 260, easing: "ease-out", fill: "backwards" });
+      { duration: time.turn, delay: 260, easing: ease.out, fill: "backwards" });
   }
 }

@@ -3,6 +3,7 @@ import type { Pile, Point, VaultNote } from "../core";
 import type { DropTarget } from "./canvas";
 import { CARD_H, CARD_W, makeCard, pose } from "./card";
 import { PaperHand } from "./folder-motion";
+import { GridMotion } from "./grid-motion";
 import type { Shelf } from "./shelf";
 
 /** 同名的领域与待归类文件夹可以同时存在。 */
@@ -17,6 +18,7 @@ export class Spread {
   private scope: HTMLSelectElement;
   private search: HTMLInputElement;
   private grid: HTMLElement;
+  private gridMotion: GridMotion;
   private more: IntersectionObserver;
   private count: HTMLElement;
   private hint: HTMLElement;
@@ -48,10 +50,7 @@ export class Spread {
     this.search = field.createEl("input", {
       attr: { type: "search", "aria-label": "搜索笔记", placeholder: "标题、路径或领域" },
     });
-    this.search.oninput = () => {
-      shelf.motion.stop();
-      this.filter();
-    };
+    this.search.oninput = () => this.filter();
     this.search.onkeydown = (e) => this.searchKey(e);
     this.count = header.createSpan({ cls: "sk-match-count", attr: { "aria-live": "polite" } });
     const close = header.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "收起卡堆", "aria-keyshortcuts": "Escape" } });
@@ -59,11 +58,17 @@ export class Spread {
     close.onclick = () => shelf.close();
 
     this.grid = panel.createDiv({ cls: "sk-grid" });
+    this.gridMotion = new GridMotion(this.grid);
     // 观察最后一张卡，宽屏一次放得下整批时也能继续加载。
     this.more = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting && e.target === this.grid.lastElementChild)) this.appendBatch();
     }, { root: this.grid, rootMargin: "240px 0px" });
-    this.grid.onscroll = () => { if (this.grid.scrollTop) shelf.motion.stop(); };
+    this.grid.onscroll = () => {
+      if (this.grid.scrollTop) {
+        this.gridMotion.stop();
+        shelf.motion.stop();
+      }
+    };
     this.grid.onkeydown = (e) => this.gridKey(e);
     this.grid.onclick = (e) => {
       if (e.target === this.grid) shelf.close();
@@ -95,6 +100,7 @@ export class Spread {
   open(pile?: Pile, target?: DropTarget): void {
     this.shelf.cancelPick(false);
     if (this.anchor && this.key !== pileKey(pile)) this.shelf.motion.fan(this.anchor, this, false);
+    this.gridMotion.stop();
     if ((this.key === "pending") !== !!pile?.pending) this.selected.clear();
     this.key = pileKey(pile);
     this.target = target;
@@ -140,7 +146,7 @@ export class Spread {
       seen.add(note.title);
     }
     if (!this.selected.size) this.showingSelected = false;
-    this.filter(!animate);
+    this.filter(!animate, animate);
     if (animate && this.anchor) this.shelf.motion.fan(this.anchor, this, true);
   }
 
@@ -154,7 +160,7 @@ export class Spread {
     return this.grid;
   }
 
-  private filter(keepScroll = false): void {
+  private filter(keepScroll = false, opening = false): void {
     const previous = this.matches;
     const pile = this.shelf.host.piles().find((p) => pileKey(p) === this.key);
     const all = this.shelf.host.cards();
@@ -173,23 +179,26 @@ export class Spread {
     } else {
       this.matches = cards;
     }
-    // 库索引或画板更新时尽量复用眼前这批卡，保留焦点、滚动和正在进行的动作。
-    if (keepScroll && this.shown && previous.length === this.matches.length
-      && previous.slice(0, this.shown).every((n, i) => (n === this.matches[i] || JSON.stringify(n) === JSON.stringify(this.matches[i]))
-        && this.duplicates.has(n.title) === !!this.grid.children[i].querySelector(".sk-choice-path"))) {
-      this.refreshOn();
-      return;
-    }
     const top = keepScroll ? this.grid.scrollTop : 0;
     const limit = keepScroll ? Math.max(BATCH, this.shown) : BATCH;
     const focused = keepScroll ? this.grid.querySelector<HTMLElement>(".sk-choice:focus")?.dataset.path : undefined;
+    // 切文件夹时交给夹口动画。搜索和索引更新时按路径复用按钮，包括未滚回视口的选中项。
+    const before = opening ? undefined : this.gridMotion.capture(this.shelf.motion.papers(this.anchor));
+    if (!opening && !keepScroll) this.shelf.motion.stop();
+    const reuse = new Map<string, { button: HTMLButtonElement; note: VaultNote }>();
+    if (!opening) {
+      for (let i = 0; i < this.shown; i++) {
+        const note = previous[i];
+        reuse.set(note.path, { button: this.grid.children[i] as HTMLButtonElement, note });
+      }
+    }
     this.more.disconnect();
-    this.grid.empty();
+    if (opening || !this.matches.length || !this.shown) this.grid.empty();
     this.shown = 0;
     this.count.setText(`${this.showingSelected ? "已选 " : ""}${this.matches.length} 张`);
     this.count.toggleClass("is-reviewing", this.showingSelected);
     if (this.matches.length) {
-      this.appendBatch(limit);
+      this.appendBatch(limit, reuse);
     } else {
       const empty = this.grid.createDiv({ cls: "sk-no-match" });
       const hint = pile ? "切换到「全部笔记」，把卡片拖到下方文件夹即可归入。" : "写好一篇笔记后，就可以把它放上画板。";
@@ -210,33 +219,46 @@ export class Spread {
     }
     this.feedback();
     this.fillViewport();
+    if (before) this.gridMotion.play(before);
   }
 
-  private appendBatch(limit = BATCH): void {
+  private appendBatch(limit = BATCH, reuse?: Map<string, { button: HTMLButtonElement; note: VaultNote }>): void {
     this.more.disconnect();
     const end = Math.min(this.matches.length, this.shown + limit);
     for (; this.shown < end; this.shown++) {
       const note = this.matches[this.shown];
-      const button = this.grid.createEl("button", { cls: "sk-choice", attr: { type: "button" } });
+      const old = reuse?.get(note.path);
+      const same = old && (old.note === note || JSON.stringify(old.note) === JSON.stringify(note))
+        && this.duplicates.has(note.title) === !!old.button.querySelector(".sk-choice-path");
+      const button = same ? old.button : this.makeChoice(note);
+      if (same) reuse!.delete(note.path);
+      const slot = this.grid.children[this.shown];
+      if (slot !== button) this.grid.insertBefore(button, slot);
       // Tab 可以直接从候选区进入底部操作，方向键在卡片之间移动。
       button.tabIndex = this.shown === 0 ? 0 : -1;
-      button.dataset.path = note.path;
-      const card = makeCard(note, note.path, this.key.startsWith("domain:") ? this.key.slice(7) : undefined);
-      card.addClass("sk-fly");
-      card.setAttribute("aria-hidden", "true");
-      // 稳定的错位，搜索、清空再摊开时同一张纸仍是原来的角度。
-      let seed = 17;
-      for (const ch of note.path) seed = (seed * 31 + ch.codePointAt(0)!) >>> 0;
-      pose(card, { x: seed % 9 - 4, y: (seed >> 8 & 7) - 3, r: ((seed >> 16 & 31) - 15) / 5 }, 0);
-      button.appendChild(card);
-      if (this.duplicates.has(note.title)) {
-        const folder = note.path.slice(0, note.path.lastIndexOf("/") + 1);
-        button.createSpan({ cls: "sk-choice-path", text: folder || "库根目录" });
-      }
       this.updateChoice(button, note);
-      this.bindDrag(button, note.path);
     }
+    reuse?.forEach(({ button }) => button.remove());
     if (this.shown < this.matches.length && this.grid.lastElementChild) this.more.observe(this.grid.lastElementChild);
+  }
+
+  private makeChoice(note: VaultNote): HTMLButtonElement {
+    const button = this.grid.createEl("button", { cls: "sk-choice", attr: { type: "button" } });
+    button.dataset.path = note.path;
+    const card = makeCard(note, note.path, this.key.startsWith("domain:") ? this.key.slice(7) : undefined);
+    card.addClass("sk-fly");
+    card.setAttribute("aria-hidden", "true");
+    // 稳定的错位，搜索、清空再摊开时同一张纸仍是原来的角度。
+    let seed = 17;
+    for (const ch of note.path) seed = (seed * 31 + ch.codePointAt(0)!) >>> 0;
+    pose(card, { x: seed % 9 - 4, y: (seed >> 8 & 7) - 3, r: ((seed >> 16 & 31) - 15) / 5 });
+    button.appendChild(card);
+    if (this.duplicates.has(note.title)) {
+      const folder = note.path.slice(0, note.path.lastIndexOf("/") + 1);
+      button.createSpan({ cls: "sk-choice-path", text: folder || "库根目录" });
+    }
+    this.bindDrag(button, note.path);
+    return button;
   }
 
   private updateChoice(button: HTMLElement, note: VaultNote): void {
@@ -426,6 +448,7 @@ export class Spread {
     this.more.disconnect();
     this.grid.onscroll = null;
     if (animate && this.anchor) this.shelf.motion.fan(this.anchor, this, false);
+    this.gridMotion.stop();
     this.shelf.dragging(false);
   }
 }

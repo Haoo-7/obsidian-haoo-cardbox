@@ -2,6 +2,7 @@ import { Notice, setIcon } from "obsidian";
 import type { TFile } from "obsidian";
 import type HaooCardbox from "../main";
 import type { Shelf } from "../ui/shelf";
+import { transitionSurface } from "../ui/motion";
 import { assignDomain, undoDomain } from "./domain-edit";
 import type { DomainChange } from "./domain-edit";
 
@@ -111,11 +112,9 @@ export class Organizer {
       if (undoing) this.revert(entry);
       else this.write(entry, failed.map((f) => f.file));
     };
-    const visible = this.bar.isShown();
-    this.bar.inert = false;
-    this.bar.getAnimations().forEach((a) => a.cancel());
+    const visible = this.bar.isShown() && !this.bar.inert;
     this.bar.show();
-    if (!visible) this.bar.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150 });
+    if (!visible) transitionSurface(this.bar, 6);
     this.resume();
   }
 
@@ -138,9 +137,7 @@ export class Organizer {
     this.stack = [];
     this.shelf.keepOrder(false);
     if (!rebuilding) this.shelf.render();
-    this.bar.inert = true;
-    const fade = this.bar.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140 });
-    fade.onfinish = () => { if (!this.stack.length) this.bar.hide(); };
+    transitionSurface(this.bar, 6, () => { if (!this.stack.length) this.bar.hide(); });
   }
 
   clear(): void {
@@ -148,6 +145,7 @@ export class Organizer {
     this.pause();
     this.stack = [];
     this.shelf.keepOrder(false);
+    this.bar.getAnimations().forEach((a) => a.cancel());
     this.bar.hide();
   }
 }

@@ -1,6 +1,7 @@
 import type { BoardEdge, BoardNode } from "../core";
 import { CARD_H as H, CARD_W as W } from "./card";
 import type { BoardCanvas, Item } from "./canvas";
+import { ease, reducedMotion, time } from "./motion";
 
 type P = [number, number];
 interface E { edge: BoardEdge; g: SVGGElement; line: SVGPathElement; hit: SVGPathElement; lab: HTMLElement; m: P; sel: boolean; }
@@ -118,20 +119,31 @@ export class Links {
     let target: Item | null = null, ended = false;
     cap.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
+      const hitEl = cap.ownerDocument.elementsFromPoint(ev.clientX, ev.clientY)
+        .map((n) => n.closest(".sk-card.on-board")).find((n) => n && n !== A.el);
+      const next = hitEl ? [...this.c.items.values()].find((it) => it.el === hitEl) ?? null : null;
+      if (next !== target) {
+        target?.el.removeClass("is-target");
+        target = next;
+        target?.el.addClass("is-target");
+      }
+      // 进入目标时先吸附到最终曲线。松手后沿原虚线落笔，端点不会跳一下。
+      if (target) {
+        tmp.setAttribute("d", geo(A.node, target.node).d);
+        return;
+      }
       const [x, y] = this.c.toWorld(ev.clientX, ev.clientY), s = side(A.node, x, y);
       const L = Math.max(24, Math.hypot(x - s.p[0], y - s.p[1]) * 0.42);
       tmp.setAttribute("d", `M${at(s.p)} C${s.p[0] + s.n[0] * L},${s.p[1] + s.n[1] * L} ${x},${y} ${x},${y}`);
-      const hitEl = document.elementsFromPoint(ev.clientX, ev.clientY).map((n) => n.closest(".sk-card.on-board")).find((n) => n && n !== A.el);
-      const t = hitEl ? [...this.c.items.values()].find((it) => it.el === hitEl) ?? null : null;
-      if (t !== target) { target?.el.removeClass("is-target"); target = t; target?.el.addClass("is-target"); }
     };
-    const up = () => {
+    const up = (event: Event) => {
       if (ended) return;
       ended = true;
       ["pointermove", "pointerup", "pointercancel", "lostpointercapture"].forEach((k) => cap.removeEventListener(k, k === "pointermove" ? (move as EventListener) : up));
       tmp.remove();
       this.c.root.removeClass("is-linking");
-      if (target) { target.el.removeClass("is-target"); this.connect(A, target); }
+      target?.el.removeClass("is-target");
+      if (target && event.type === "pointerup") this.connect(A, target);
     };
     cap.addEventListener("pointermove", move);
     ["pointerup", "pointercancel", "lostpointercapture"].forEach((k) => cap.addEventListener(k, up));
@@ -146,12 +158,16 @@ export class Links {
     this.list.push(e);
     this.render();
     this.c.host.changed();
-    // 新连线从起点画出来。
-    const len = e.line.getTotalLength(), st = e.line.style;
-    Object.assign(st, { strokeDasharray: `${len}`, strokeDashoffset: `${len}` });
-    e.line.getBoundingClientRect();
-    Object.assign(st, { transition: "stroke-dashoffset 380ms cubic-bezier(.3,.7,.2,1)", strokeDashoffset: "0" });
-    window.setTimeout(() => (st.cssText = ""), 420);
+    if (reducedMotion(this.c.root)) return;
+    const dash = String(e.line.getTotalLength());
+    const trace = e.g.appendChild(e.line.cloneNode(false) as SVGPathElement);
+    trace.setAttribute("class", "sk-l-tmp");
+    const fade = trace.animate([{ opacity: .65 }, { opacity: 0 }], { duration: time.exit, easing: ease.in, fill: "forwards" });
+    fade.onfinish = fade.oncancel = () => trace.remove();
+    e.line.animate([
+      { strokeDasharray: dash, strokeDashoffset: dash },
+      { strokeDasharray: dash, strokeDashoffset: "0" },
+    ], { duration: time.turn, easing: ease.out });
   }
 
   /** 双击连线：在中点写一个短标签，回车确定，Esc 取消，清空就是去掉标签。 */

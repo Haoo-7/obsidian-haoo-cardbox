@@ -1,5 +1,6 @@
 import { inkOf, splitTitle } from "../core";
 import type { VaultNote } from "../core";
+import { ease, reducedMotion, time } from "./motion";
 
 /** 卡片尺寸。画板坐标、拖放排布、导出 .canvas 都用这一个值。 */
 export const CARD_W = 168;
@@ -66,19 +67,18 @@ export function fillExcerpt(n: HTMLElement, text: string): void {
 }
 
 /** 摆位置。s 是缩放，x/y 是缩放后卡片左上角所在的位置。 */
-export function pose(n: HTMLElement, p: { x: number; y: number; r?: number; s?: number }, dur = 260, delay = 0): void {
+export function pose(n: HTMLElement, p: { x: number; y: number; r?: number; s?: number }): void {
   const s = p.s ?? 1;
   const st = n.style;
   st.setProperty("--x", `${p.x - (CARD_W * (1 - s)) / 2}px`);
   st.setProperty("--y", `${p.y - (CARD_H * (1 - s)) / 2}px`);
   st.setProperty("--r", `${p.r ?? 0}deg`);
   st.setProperty("--s", String(s));
-  st.setProperty("--dur", `${dur}ms`);
-  st.setProperty("--d", `${delay}ms`);
 }
 
 /** 拖动时的倾斜：跟着横向速度走，最多 3°，平滑一下免得抖。 */
 export function tilter(n: HTMLElement): (dx: number) => void {
+  if (reducedMotion(n)) return () => {};
   let t = 0;
   return (dx) => {
     t = t * 0.8 + Math.max(-3, Math.min(3, dx * 0.35)) * 0.2;
@@ -86,25 +86,12 @@ export function tilter(n: HTMLElement): (dx: number) => void {
   };
 }
 
-/** 放下时把倾斜归零。重置值收在常量里：它是动画状态，不是主题样式。 */
-const TILT_ZERO = "0deg";
 export function resetTilt(n: HTMLElement): void {
-  n.style.setProperty("--tilt", TILT_ZERO);
+  n.style.removeProperty("--tilt");
 }
 
-/** 放下时的落定：一次 140ms 的回弹。 */
+/** 直接添加的卡在落点轻轻收平。拖入的卡由手中的纸面接管这段动作。 */
 export function settle(n: HTMLElement): void {
-  const inner = n.querySelector<HTMLElement>(".sk-in");
-  if (inner && !n.hasClass("is-flip") && !reducedMotion(n)) {
-    inner.animate([
-      { transform: `scale(1.04) rotate(${n.style.getPropertyValue("--tilt") || TILT_ZERO})` },
-      { transform: "scale(.99)", offset: .6 },
-      { transform: "none" },
-    ], { duration: 140, easing: "cubic-bezier(.3,.7,.3,1)" });
-  }
-  resetTilt(n);
-}
-
-export function reducedMotion(el: HTMLElement): boolean {
-  return el.win.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reducedMotion(n)) return;
+  n.animate([{ scale: 1.035 }, { scale: 1 }], { duration: time.move, easing: ease.paper });
 }

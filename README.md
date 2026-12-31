@@ -1,5 +1,7 @@
 # Haoo Cardbox（卡片盒）
 
+<p align="center"><a href="https://github.com/Haoo-7/obsidian-haoo-cardbox/releases"><img src="https://img.shields.io/github/v/release/Haoo-7/obsidian-haoo-cardbox?label=release&color=047857&labelColor=454545&style=flat" alt="release"></a> <img src="https://img.shields.io/badge/Obsidian-1.5.0%2B-c2410c?style=flat&labelColor=454545" alt="Obsidian"> <img src="https://img.shields.io/badge/platform-Desktop-1d4ed8?style=flat&labelColor=454545" alt="platform"> <a href="https://github.com/Haoo-7/obsidian-haoo-cardbox/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-a16207?style=flat&labelColor=454545" alt="license"></a></p>
+
 把写好的笔记变成一张张卡片，按领域装进文件夹；摊开卡堆挑卡，放上画板亲手摆位、连线、圈画，排成一篇 MOC 的骨架。
 
 一块画板就是一篇 Markdown 笔记：上面是你自己写的手写区，中间是插件根据画板自动生成的 MOC 正文（一串 `[[卡片]]` 链接），末尾是藏起来的画板数据。所以反向链接、关系图谱、搜索、同步都能直接用，画板不是一座孤岛。

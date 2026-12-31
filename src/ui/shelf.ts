@@ -49,7 +49,6 @@ export class Shelf {
     this.creator = new NewFolder(this.strip, this);
     this.paint();
     this.layer = root.createDiv({ cls: "sk-layer" });
-    this.layer.style.opacity = "0";
     this.strip.onscroll = () => this.motion.checkAnchors();
     root.addEventListener("pointerdown", (e) => {
       if (!this.creator.el.contains(e.target as Node)) this.creator.cancel();
@@ -190,7 +189,7 @@ export class Shelf {
       this.needsRender = false;
       this.motion.stop();
       this.fade?.cancel();
-      this.layer.style.opacity = "0";
+      this.layer.removeClass("is-revealed");
       this.layer.empty();
     }
     if (!this.spread) return;
@@ -320,7 +319,7 @@ export class Shelf {
   private fadeLayer(to: 0 | 1, reveal = false): void {
     const opacity = Number(this.layer.win.getComputedStyle(this.layer).opacity);
     this.fade?.cancel();
-    this.layer.style.opacity = String(to);
+    this.layer.toggleClass("is-revealed", to === 1);
     const finish = () => {
       if (!to && !this.spread) this.layer.empty();
       this.fade = undefined;

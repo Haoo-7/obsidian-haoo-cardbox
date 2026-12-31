@@ -2,7 +2,6 @@ import { TAbstractFile, TFile, TFolder } from "obsidian";
 import { buildMoc, isBoardNote, markMissing, parseBoardNote, relink, renameFile, serializeBoardNote } from "../core";
 import type { BoardData } from "../core";
 import type HaooCardbox from "../main";
-import { BoardView, VIEW_TYPE } from "./view";
 
 /** 画板上的卡怎么跟着库里的一次改动走。nodes 以外的字段原样不动。 */
 type Op =
@@ -51,6 +50,11 @@ export class Follow {
 
   constructor(private plugin: HaooCardbox) {}
 
+  stop(): void {
+    window.clearTimeout(this.timer);
+    if (this.ops.length) void this.flush();
+  }
+
   rename(f: TAbstractFile, from: string): void {
     if (f instanceof TFolder || f.path.endsWith(".md")) this.push({ kind: "rename", from, to: f.path, folder: f instanceof TFolder });
   }
@@ -75,8 +79,7 @@ export class Follow {
     const apply = (d: BoardData) => ops.reduce(step, d);
     const { app } = this.plugin;
     const open = new Set<string>();
-    for (const l of app.workspace.getLeavesOfType(VIEW_TYPE)) {
-      const v = l.view as BoardView;
+    for (const v of this.plugin.boards()) {
       if (v.file && v.applyEdit(apply)) open.add(v.file.path);
     }
     for (const f of app.vault.getMarkdownFiles()) {

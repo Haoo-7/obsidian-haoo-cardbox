@@ -148,9 +148,20 @@ export class Ink {
     this.ring = this.pad.createDiv({ cls: "sk-i-ring" });
 
     const bar = c.root.createDiv({ cls: "sk-i-bar", attr: { role: "toolbar", "aria-label": "画板工具" } });
+    const tool = (icon: string, title: string) => {
+      const button = bar.createEl("button", { cls: "sk-i-tool clickable-icon", attr: { type: "button", "aria-label": title } });
+      setIcon(button, icon);
+      return button;
+    };
+    const add = tool("plus", "添加卡片");
+    add.addClass("sk-add");
+    add.onclick = () => c.host.add();
+    const organize = tool("folder-input", "归入卡堆");
+    organize.addClass("sk-organize-button");
+    organize.onclick = () => c.host.organize(c.selected().filter((it) => !it.node.missing).map((it) => it.node.file));
+    bar.createSpan({ cls: "sk-tool-sep" });
     for (const [m, icon, title] of TOOLS) {
-      const b = bar.createEl("button", { cls: "sk-i-tool clickable-icon", attr: { type: "button", "aria-label": title } });
-      setIcon(b, icon);
+      const b = tool(icon, title);
       b.addEventListener("click", () => { this.setMode(m); c.root.focus({ preventScroll: true }); });
       this.btns.set(m, b);
     }

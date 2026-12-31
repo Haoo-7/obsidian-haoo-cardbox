@@ -112,6 +112,32 @@ test("reset 清空撤销和重做，把新内容作为独立基准", () => {
   assert.deepEqual(history.undo(), { title: "新画板" });
 });
 
+test("sync 读回撤销后的相同内容时保留撤销和重做", () => {
+  const history = new History();
+  history.sync({ title: "甲" });
+  history.commit({ title: "乙" });
+  history.commit({ title: "丙" });
+  history.undo();
+  history.sync({ title: "乙" });
+  assert.deepEqual(history.undo(), { title: "甲" });
+  history.sync({ title: "甲" });
+  assert.deepEqual(history.redo(), { title: "乙" });
+  assert.deepEqual(history.redo(), { title: "丙" });
+});
+
+test("sync 收到外部改动时清空两条路径，以读回内容为新基准", () => {
+  const history = new History();
+  history.commit("甲");
+  history.commit("乙");
+  history.commit("丙");
+  history.undo();
+  history.sync("外部修改");
+  assert.equal(history.undo(), null);
+  assert.equal(history.redo(), null);
+  history.commit("本地修改");
+  assert.equal(history.undo(), "外部修改");
+});
+
 test("自定义上限只保留最近的撤销内容，并支持再次重做", () => {
   const history = new History(2);
   for (const value of [0, 1, 2, 3]) history.commit(value);

@@ -49,9 +49,18 @@ export class History {
     return JSON.parse(next) as unknown;
   }
 
-  /** 切换画板或重新加载时，旧画板的撤销与重做路径不再适用。 */
-  reset(doc: unknown): void {
+  /** 读回当前快照时保留撤销和重做，外部改动则成为新基准。 */
+  sync(doc: unknown): void {
     const next = snapshot(doc);
+    if (next !== this.current) this.resetTo(next);
+  }
+
+  /** 切换画板时，即使内容相同也要清空历史。 */
+  reset(doc: unknown): void {
+    this.resetTo(snapshot(doc));
+  }
+
+  private resetTo(next: string): void {
     this.undoStack.length = 0;
     this.redoStack.length = 0;
     this.current = next;

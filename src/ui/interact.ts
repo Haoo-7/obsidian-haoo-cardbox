@@ -1,7 +1,9 @@
 import type { BoardCanvas, Item } from "./canvas";
-import { pose, settle, tilter } from "./card";
+import { pose, resetTilt, settle, tilter } from "./card";
+import { PaperHand } from "./folder-motion";
 
-const MIN_ZOOM = 0.35, MAX_ZOOM = 1.6;
+export const MIN_ZOOM = 0.35;
+const MAX_ZOOM = 1.6;
 
 /**
  * 卡片上的指针：
@@ -28,21 +30,41 @@ export function bindCard(c: BoardCanvas, it: Item): void {
     if (!group.includes(it)) group.push(it);
     const start = group.map((g) => [g.node.x, g.node.y]);
     const tilt = tilter(el);
+    const rect = el.getBoundingClientRect();
+    const grab: [number, number] = [(e.clientX - rect.left) / c.view.zoom, (e.clientY - rect.top) / c.view.zoom];
+    let hand: PaperHand | undefined;
     let moved = false, lastX = e.clientX;
+    const paths = group.filter((g) => !g.node.missing).map((g) => g.node.file);
     el.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
       const z = c.view.zoom, dx = (ev.clientX - e.clientX) / z, dy = (ev.clientY - e.clientY) / z;
       if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 3) return;
-      if (!moved) { moved = true; el.removeClass("is-press"); group.forEach((g) => g.el.addClass("is-drag")); }
-      group.forEach((g, i) => { g.node.x = start[i][0] + dx; g.node.y = start[i][1] + dy; pose(g.el, g.node, 0); });
+      if (!moved) { moved = true; el.removeClass("is-press"); }
+      const overShelf = paths.length && ev.clientY >= c.vp.getBoundingClientRect().bottom;
+      const target = paths.length ? c.host.folderAt(ev.clientX, ev.clientY) : undefined;
+      if (overShelf) {
+        hand ??= new PaperHand(c.root.parentElement!, [el, ...group.filter((g) => g !== it).map((g) => g.el)].slice(0, 3), grab);
+        hand.move(ev, c.view.zoom, target);
+      } else if (hand) {
+        hand.remove();
+        hand = undefined;
+      }
+      group.forEach((g, i) => {
+        if (!overShelf) { g.node.x = start[i][0] + dx; g.node.y = start[i][1] + dy; }
+        g.el.toggleClass("is-drag", !overShelf);
+        pose(g.el, g.node, 0);
+      });
       c.links.render();
-      tilt(ev.clientX - lastX);
+      // 拖到卡堆时只归类。不要让之前排队的自动保存写入拖动途中的坐标。
+      group.forEach((g, i) => { [g.node.x, g.node.y] = start[i]; });
+      if (overShelf) resetTilt(el);
+      else tilt(ev.clientX - lastX);
       lastX = ev.clientX;
     };
     // 松手可能以三种方式到达：pointerup、pointercancel、指针捕获被收回（lostpointercapture）。
     // 漏掉后两种的话，卡会卡在「拖着」的状态，下一次保存还会把半截的坐标写进笔记。只处理第一次。
     let ended = false;
-    const up = () => {
+    const up = (ev: PointerEvent) => {
       if (ended) return;
       ended = true;
       el.removeEventListener("pointermove", move);
@@ -51,13 +73,28 @@ export function bindCard(c: BoardCanvas, it: Item): void {
       el.removeEventListener("lostpointercapture", up);
       el.removeClass("is-press");
       if (moved) {
-        group.forEach((g) => {
-          g.node.x = Math.round(g.node.x);
-          g.node.y = Math.round(g.node.y);
+        const domain = paths.length ? c.host.folderAt(ev.clientX, ev.clientY)?.dataset.pile : undefined;
+        c.host.clearFolder();
+        const r = c.vp.getBoundingClientRect();
+        const placed = ev.type === "pointerup" && ev.clientX >= r.left && ev.clientX < r.right
+          && ev.clientY >= r.top && ev.clientY < r.bottom;
+        group.forEach((g, i) => {
+          if (placed) {
+            g.node.x = Math.round(start[i][0] + (ev.clientX - e.clientX) / c.view.zoom);
+            g.node.y = Math.round(start[i][1] + (ev.clientY - e.clientY) / c.view.zoom);
+          }
           g.el.removeClass("is-drag");
-          settle(g.el);
+          pose(g.el, g.node, 0);
+          if (placed) settle(g.el);
+          else resetTilt(g.el);
         });
-        c.host.changed();
+        c.links.render();
+        if (placed) c.host.changed();
+        else if (ev.type === "pointerup" && domain) {
+          if (hand) c.host.receive(domain, hand.lead);
+          c.host.organize(paths, domain);
+        }
+        hand?.remove();
       } else if (e.metaKey || e.ctrlKey) {
         if (!it.node.missing) c.host.open(it.node.file, true);
       } else if (wasSel) {

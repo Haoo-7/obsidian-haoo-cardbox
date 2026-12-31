@@ -1,11 +1,12 @@
-import { Menu, Notice, TextFileView, WorkspaceLeaf, normalizePath } from "obsidian";
+import { Menu, Notice, TextFileView, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
 import { BoardParseError, buildMoc, History, parseBoardNote, relink, serializeBoardNote, toJsonCanvas } from "../core";
 import type { BoardData, BoardNode, ParsedBoardNote } from "../core";
 import { BoardCanvas } from "../ui/canvas";
-import type { Item } from "../ui/canvas";
+import type { DropTarget, Item } from "../ui/canvas";
 import { MODE_KEYS } from "../ui/ink";
 import { openCardPalette } from "../ui/palette";
 import { Shelf } from "../ui/shelf";
+import { Organizer } from "./organize";
 import type HaooCardbox from "../main";
 
 export const VIEW_TYPE = "skeuo-board";
@@ -17,6 +18,7 @@ export const VIEW_TYPE = "skeuo-board";
 export class BoardView extends TextFileView {
   canvas!: BoardCanvas;
   shelf!: Shelf;
+  private organizer!: Organizer;
   private parsed: ParsedBoardNote | null = null;
   private broken: string | null = null;
   private history = new History();
@@ -28,6 +30,7 @@ export class BoardView extends TextFileView {
   getViewType() { return VIEW_TYPE; }
   getDisplayText() { return this.file?.basename ?? "画板"; }
   getIcon() { return "boxes"; }
+  get ready(): boolean { return !!this.parsed && !!this.file && this.canvas.root.isShown(); }
 
   async onOpen() {
     this.contentEl.addClass("sk-view");
@@ -37,22 +40,124 @@ export class BoardView extends TextFileView {
       excerpt: (p) => this.plugin.excerpt(p),
       open: (p, split) => void this.app.workspace.openLinkText(p, this.file?.path ?? "", split ? "split" : false),
       hover: (e, p, el) => this.app.workspace.trigger("hover-link", { event: e, source: VIEW_TYPE, hoverParent: this, targetEl: el, linktext: p, sourcePath: this.file?.path ?? "" }),
-      changed: () => { this.history.commit(this.doc()); this.requestSave(); this.shelf.refreshOn(); },
+      changed: () => {
+        if (!this.parsed) return;
+        this.history.commit(this.doc());
+        this.changed();
+      },
       viewChanged: () => this.requestSave(),
       menu: (e, it) => this.cardMenu(e, it),
       relink: (node) => this.pickRelink(node),
+      add: () => this.shelf.openAll(),
+      organize: (paths, domain) => this.organize(paths, domain),
+      folderAt: (x, y) => this.shelf.folderAt(x, y),
+      receive: (domain, paper) => this.shelf.receive(domain, paper),
+      clearFolder: () => this.shelf.clearFolder(),
     });
     this.shelf = new Shelf(this.contentEl, {
       piles: () => this.plugin.piles(),
+      cards: () => this.plugin.cards(),
+      prefix: () => this.plugin.settings.domainPrefix,
       onBoard: (p) => !!this.parsed && this.canvas.has(p),
-      drop: (paths, x, y) => this.canvas.addFiles(paths, this.canvas.toWorld(x, y)),
-      more: (pile) => this.plugin.pickFrom(this, pile),
+      drop: (paths, target, keepOpen) => this.addNotes(paths, target, keepOpen),
+      preview: (paths, target) => this.canvas.showPreview(paths, target),
+      clearPreview: () => this.canvas.clearPreview(),
+      focusBoard: () => this.canvas.root.focus({ preventScroll: true }),
+      organize: (paths, domain) => this.organize(paths, domain),
       color: (pile) => this.plugin.swatch(pile),
       setColor: (pile, id) => { void this.plugin.setFolderColor(pile, id); },
       setDefaultColor: (id) => { void this.plugin.setDefaultColor(id); },
     });
-    this.canvas.root.addEventListener("keydown", (e) => this.onKey(e));
-    this.contentEl.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.shelf.isOpen()) { e.stopPropagation(); this.shelf.close(); } });
+    this.organizer = new Organizer(this.plugin, this.shelf);
+    this.contentEl.addEventListener("keydown", (e) => this.onKey(e));
+    this.canvas.vp.addEventListener("contextmenu", (e) => {
+      if (!this.ready || (e.target as Element).closest(".sk-i-text, .sk-l-edit")) return;
+      e.preventDefault();
+      const menu = new Menu();
+      menu.addItem((i) => i.setTitle("在这里添加卡片…").setIcon("plus").onClick(() => {
+        this.shelf.openAll({ x: e.clientX, y: e.clientY });
+      }));
+      menu.showAtMouseEvent(e);
+    });
+    this.bindFileDrop();
+    this.register(() => {
+      this.shelf.close(false);
+      this.organizer.clear();
+    });
+  }
+
+  private changed(): void {
+    if (!this.parsed) return;
+    if (this.file) this.plugin.indexBoard(this.file, this.parsed.data.nodes);
+    this.shelf.refreshOn();
+    this.requestSave();
+  }
+
+  private noteFile(path: string): TFile | null {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile) || file.extension !== "md" || file === this.file || this.plugin.isBoard(file)) return null;
+    return file;
+  }
+
+  addNotes(paths: string[], target?: DropTarget, keepOpen = false): HTMLElement[] {
+    if (!this.ready) return [];
+    const notes = [...new Set(paths)].filter((path) => this.noteFile(path));
+    if (!notes.length) {
+      new Notice("请选取当前库中的普通 Markdown 笔记。");
+      this.plugin.scheduleRebuild();
+      return [];
+    }
+    if (!keepOpen || notes.every((p) => this.canvas.has(p))) {
+      this.app.workspace.setActiveLeaf(this.leaf, { focus: true });
+      this.shelf.close();
+    }
+    // 首张无领域卡会让待归类文件夹出现，先为它留出完整的卡堆栏高度。
+    if (!this.plugin.piles().length) this.contentEl.removeClass("sk-no-piles");
+    const added = this.canvas.addFiles(notes, target);
+    if (added.length && added.length < paths.length) new Notice(`已放上 ${added.length} 张，跳过 ${paths.length - added.length} 个重复或不可用的文件。`);
+    if (!added.length) new Notice("已定位到画板上的卡片。");
+    return added.map((item) => item.el);
+  }
+
+  private organize(paths: string[], domain?: string): void {
+    if (!this.ready) return;
+    const files = [...new Set(paths)].map((p) => this.noteFile(p)).filter((f): f is TFile => !!f);
+    if (!files.length) {
+      new Notice("找不到可归类的原笔记。");
+      this.plugin.scheduleRebuild();
+      return;
+    }
+    if (domain) this.organizer.assign(files, domain);
+    else this.shelf.pickDomain(files.length, (name) => this.organizer.assign(files, name));
+  }
+
+  private bindFileDrop(): void {
+    const board = this.canvas.root;
+    const accepts = (e: DragEvent) => this.ready && e.dataTransfer?.types.includes("text/uri-list");
+    board.addEventListener("dragover", (e) => {
+      if (!accepts(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      board.addClass("sk-drop-over");
+    });
+    board.addEventListener("dragleave", (e) => {
+      if (!board.contains(e.relatedTarget as Node | null)) board.removeClass("sk-drop-over");
+    });
+    board.addEventListener("drop", (e) => {
+      board.removeClass("sk-drop-over");
+      if (!accepts(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const paths: string[] = [];
+      for (const line of e.dataTransfer!.getData("text/uri-list").split(/\r?\n/u)) {
+        if (!line.startsWith("obsidian://open?")) continue;
+        const params = new URL(line).searchParams;
+        if (params.get("vault") !== this.app.vault.getName()) continue;
+        const file = params.get("file");
+        if (file) paths.push(file.endsWith(".md") && this.noteFile(file) ? file : file + ".md");
+      }
+      this.addNotes(paths, { x: e.clientX, y: e.clientY });
+    });
   }
 
   // ── 读写 ──
@@ -72,11 +177,22 @@ export class BoardView extends TextFileView {
       this.parsed = null;
       this.broken = e instanceof BoardParseError ? e.message : String(e);
     }
+    if (this.parsed) {
+      if (clear) this.history.reset(this.doc());
+      else this.history.sync(this.doc());
+    }
+    if (clear || !this.parsed) {
+      this.shelf.close(false);
+      this.organizer.clear();
+    }
     this.render();
-    if (this.parsed && (clear || !this.history.canUndo)) this.history.reset(this.doc());
+    if (this.file) this.plugin.indexBoard(this.file, this.parsed?.data.nodes ?? []);
+    if (this.app.workspace.layoutReady) this.checkMissing();
   }
 
   clear(): void {
+    this.shelf?.close(false);
+    this.organizer?.clear();
     this.parsed = null;
     this.history = new History();
   }
@@ -88,6 +204,7 @@ export class BoardView extends TextFileView {
 
   private render(): void {
     this.contentEl.querySelector(".sk-broken")?.remove();
+    this.contentEl.toggleClass("sk-read-error", !this.parsed);
     if (!this.parsed) {
       this.canvas.root.hide();
       const box = this.contentEl.createDiv({ cls: "sk-broken" });
@@ -100,13 +217,28 @@ export class BoardView extends TextFileView {
     this.canvas.root.show();
     this.canvas.load(this.parsed.data);
     this.shelf.render();
-    this.shelf.refreshOn();
   }
 
   /** 库里的笔记变了（标题、类型、领域）：卡面跟着刷新。 */
   notesChanged(): void {
-    if (this.parsed) this.canvas.refreshNotes();
+    if (!this.parsed) return;
+    this.canvas.refreshNotes();
     this.shelf.render();
+  }
+
+  /** 处理画板关闭期间删除或恢复的源文件，双击、菜单和导出共用缺失状态。 */
+  checkMissing(): void {
+    const missing = (node: BoardNode) => !(this.app.vault.getAbstractFileByPath(node.file) instanceof TFile);
+    if (!this.parsed?.data.nodes.some((node) => missing(node) !== !!node.missing)) return;
+    this.applyEdit((d) => ({
+      ...d,
+      nodes: d.nodes.map((node) => {
+        if (missing(node)) return { ...node, missing: true };
+        if (!node.missing) return node;
+        const { missing: _missing, ...rest } = node;
+        return rest;
+      }),
+    }));
   }
 
   /**
@@ -117,12 +249,12 @@ export class BoardView extends TextFileView {
     if (!this.parsed) return false;
     const d = this.parsed.data, before = JSON.stringify(d.nodes);
     const next = fn(d);
+    // 已拿下的卡仍可能在撤销或重做里，路径同样要跟随改名。
+    this.history.rewrite((doc) => ({ ...(doc as object), nodes: fn(doc as BoardData).nodes }));
     if (JSON.stringify(next.nodes) === before) return true;
     d.nodes = next.nodes;
-    this.history.rewrite((doc) => ({ ...(doc as object), nodes: fn(doc as BoardData).nodes }));
     this.canvas.load(d);
-    this.requestSave();
-    this.shelf.refreshOn();
+    this.changed();
     return true;
   }
 
@@ -137,6 +269,9 @@ export class BoardView extends TextFileView {
     } else {
       m.addItem((i) => i.setTitle("在右侧打开原笔记").setIcon("separator-vertical").onClick(() => c.host.open(n.file, true)));
       m.addItem((i) => i.setTitle(n.flipped ? "翻回正面" : "翻到背面").setIcon("flip-horizontal-2").onClick(() => void c.flip(it)));
+      const paths = c.selected().filter((o) => !o.node.missing).map((o) => o.node.file);
+      m.addItem((i) => i.setTitle(paths.length > 1 ? `将 ${paths.length} 张卡归入卡堆…` : "归入卡堆…")
+        .setIcon("folder-input").onClick(() => this.organize(paths)));
       m.addItem((i) => i.setTitle("卡片颜色…").setIcon("palette").onClick(() => {
         openCardPalette(c.root, it.el, n.color ?? null, (hex) => { c.tint(hex); });
       }));
@@ -148,7 +283,7 @@ export class BoardView extends TextFileView {
   /** 缺失卡片换成另一篇笔记：卡片标识不变，连线都还在。 */
   private pickRelink(node: BoardNode): void {
     this.plugin.pick("把这张卡重新指向哪篇笔记", (n) => !this.canvas.has(n.path), (n) => {
-      if (!this.parsed) return;
+      if (!this.parsed || this.canvas.has(n.path) || !this.noteFile(n.path)) return;
       this.parsed.data.nodes = relink(this.parsed.data, node.id, n.path).nodes;
       this.canvas.load(this.parsed.data);
       this.canvas.host.changed();
@@ -174,8 +309,7 @@ export class BoardView extends TextFileView {
     if (!doc || !this.parsed) return;
     Object.assign(this.parsed.data, doc);
     this.canvas.load(this.parsed.data);
-    this.requestSave();
-    this.shelf.refreshOn();
+    this.changed();
   }
   undo() { this.restore(this.history.undo()); }
   redo() { this.restore(this.history.redo()); }
@@ -183,16 +317,31 @@ export class BoardView extends TextFileView {
   // ── 键盘：只在画板获得焦点、且焦点不在输入框里时响应 ──
   private onKey(e: KeyboardEvent): void {
     const t = e.target as HTMLElement;
-    if (t.closest("input, textarea, [contenteditable=true], [contenteditable=plaintext-only]")) return;
+    if (!this.parsed || e.isComposing || e.defaultPrevented) return;
+    if (t.closest(".sk-undo")) return;
+    if (e.key === "Escape" && this.shelf.cancelPick()) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (e.key === "Escape" && this.shelf.isOpen()) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.shelf.close();
+      return;
+    }
+    if (t.closest("input, textarea, select, [contenteditable=true], [contenteditable=plaintext-only]")) return;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "z") {
       e.preventDefault();
       if (e.shiftKey) this.redo(); else this.undo();
-    } else if (e.key === "Delete" || e.key === "Backspace") {
+      return;
+    }
+    if (this.shelf.isOpen() || !this.canvas.root.contains(t)) return;
+    if (e.key === "Delete" || e.key === "Backspace") {
       if (this.canvas.removeSelected()) e.preventDefault();
     } else if (e.key === "Escape") {
-      if (this.shelf.isOpen()) this.shelf.close();
-      else if (this.canvas.ink.mode !== "select") this.canvas.ink.setMode("select");
+      if (this.canvas.ink.mode !== "select") this.canvas.ink.setMode("select");
       else this.canvas.clearSel();
     } else if (!mod && !e.altKey && MODE_KEYS[e.key.toLowerCase()]) {
       // V 选择、P 画笔、L 直线、R 矩形、T 文字、E 橡皮擦。
@@ -201,6 +350,7 @@ export class BoardView extends TextFileView {
   }
 
   onPaneMenu(menu: Menu, source: string): void {
+    if (this.parsed) menu.addItem((i) => i.setTitle("添加卡片…").setIcon("plus").onClick(() => this.shelf.openAll()));
     menu.addItem((i) => i.setTitle("用 Markdown 打开").setIcon("file-text").onClick(() => void this.openAsMarkdown()));
     if (this.parsed) menu.addItem((i) => i.setTitle("导出为 .canvas").setIcon("layout-dashboard").onClick(() => void this.exportCanvas()));
     super.onPaneMenu(menu, source);
@@ -208,7 +358,7 @@ export class BoardView extends TextFileView {
 
   private async openAsMarkdown(): Promise<void> {
     if (!this.file) return;
-    this.plugin.markdownOnce.add(this.file.path);
+    this.plugin.markdownMode.set(this.leaf, this.file);
     await this.leaf.setViewState({ type: "markdown", state: { file: this.file.path }, popstate: true } as never);
   }
 }

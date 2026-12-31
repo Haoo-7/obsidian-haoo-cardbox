@@ -24,7 +24,7 @@ export function makeCard(note: VaultNote | undefined, path: string, ctx?: string
   const inner = n.createDiv({ cls: "sk-in" });
   const front = inner.createDiv({ cls: "sk-side sk-front" });
   const others = note ? note.domains.filter((d) => d !== ctx) : [];
-  const tag = note ? (others.length ? others : note.domains).slice(0, 2).join(" · ") : "原笔记已删除";
+  const tag = note ? (others.length ? others : note.domains).slice(0, 2).join(" · ") || "待归类" : "原笔记已删除";
   front.createSpan({ cls: "sk-tag", text: tag });
   const shown = splitTitle(title).title;
   front.createEl("h3", { cls: "sk-title", text: shown });
@@ -94,9 +94,17 @@ export function resetTilt(n: HTMLElement): void {
 
 /** 放下时的落定：一次 140ms 的回弹。 */
 export function settle(n: HTMLElement): void {
-  n.removeClass("is-settle");
-  void n.offsetWidth;
-  n.addClass("is-settle");
+  const inner = n.querySelector<HTMLElement>(".sk-in");
+  if (inner && !n.hasClass("is-flip") && !reducedMotion(n)) {
+    inner.animate([
+      { transform: `scale(1.04) rotate(${n.style.getPropertyValue("--tilt") || TILT_ZERO})` },
+      { transform: "scale(.99)", offset: .6 },
+      { transform: "none" },
+    ], { duration: 140, easing: "cubic-bezier(.3,.7,.3,1)" });
+  }
   resetTilt(n);
-  window.setTimeout(() => n.removeClass("is-settle"), 200);
+}
+
+export function reducedMotion(el: HTMLElement): boolean {
+  return el.win.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }

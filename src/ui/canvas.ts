@@ -1,7 +1,8 @@
-import { packDrop, removeNodes } from "../core";
-import type { BoardData, BoardNode, Point, VaultNote } from "../core";
-import { CARD_H, CARD_W, fillExcerpt, makeCard, paintTint, pose } from "./card";
-import { bindCard, bindViewport } from "./interact";
+import { setTooltip } from "obsidian";
+import { planDrop, removeNodes } from "../core";
+import type { BoardData, BoardNode, Point, Rect, VaultNote } from "../core";
+import { CARD_H, CARD_W, fillExcerpt, makeCard, paintTint, pose, settle } from "./card";
+import { MIN_ZOOM, bindCard, bindViewport } from "./interact";
 import { Ink } from "./ink";
 import { Links } from "./links";
 
@@ -19,7 +20,15 @@ export interface CanvasHost {
   menu(e: MouseEvent, it: Item): void;
   /** 缺失卡片换成另一篇笔记。 */
   relink(node: BoardNode): void;
+  add(): void;
+  organize(paths: string[], domain?: string): void;
+  folderAt(x: number, y: number): HTMLElement | undefined;
+  receive(domain: string, paper: HTMLElement): void;
+  clearFolder(): void;
 }
+
+/** x、y 是屏幕上的指针位置，grab 是抓住的卡面位置（按原尺寸计算）。 */
+export interface DropTarget { x: number; y: number; grab?: Point; }
 
 /** sig：画这张卡时用的笔记内容，用来判断要不要重画。 */
 export interface Item { node: BoardNode; el: HTMLElement; sig?: string; }
@@ -36,11 +45,13 @@ export class BoardCanvas {
   readonly links: Links;
   readonly ink: Ink;
   private zoomLabel: HTMLElement;
+  private preview: HTMLElement;
 
   constructor(parent: HTMLElement, readonly host: CanvasHost) {
     this.root = parent.createDiv({ cls: "sk-board" });
     this.vp = this.root.createDiv({ cls: "sk-viewport" });
     this.content = this.vp.createDiv({ cls: "sk-content" });
+    this.preview = this.content.createDiv({ cls: "sk-preview", attr: { "aria-hidden": "true" } });
     this.zoomLabel = this.root.createDiv({ cls: "sk-zoom" });
     this.links = new Links(this);
     this.ink = new Ink(this);
@@ -50,6 +61,7 @@ export class BoardCanvas {
   /** 整块重画：第一次打开、撤销、外部改了笔记时调用。 */
   load(data: BoardData): void {
     this.data = data;
+    this.clearPreview();
     this.items.forEach((it) => it.el.remove());
     this.items.clear();
     data.nodes.forEach((n) => this.mountNode(n));
@@ -82,7 +94,12 @@ export class BoardCanvas {
     it.sig = this.sigOf(node);
     it.el = makeCard(node.missing ? undefined : this.host.note(node.file), node.file, undefined, node.color);
     it.el.addClass("on-board");
-    if (node.flipped) it.el.addClass("is-flip");
+    if (node.flipped && !node.missing) it.el.addClass("is-flip");
+    if (!node.missing) {
+      const note = this.host.note(node.file);
+      // 短标题已在纸面上完整显示，避免拖入卡堆时在原位另浮出一份。
+      if (note && note.title.length >= 12) setTooltip(it.el, note.title, { placement: "top", delay: 650 });
+    }
     pose(it.el, node, 0);
     this.content.appendChild(it.el);
     bindCard(this, it);
@@ -105,16 +122,89 @@ export class BoardCanvas {
     return this.data.nodes.some((n) => n.file === path);
   }
 
-  /** 把几篇笔记放上画板：落在 at（画板坐标）处，多张时每行 4 张排成一小块。 */
-  addFiles(paths: string[], at: Point): Item[] {
-    const fresh = paths.filter((p) => !this.has(p));
-    const added = packDrop(fresh, at, { w: CARD_W, h: CARD_H }).map(({ file, x, y }) => {
-      const node: BoardNode = { id: newId(), type: "file", file, x, y, width: CARD_W, height: CARD_H };
+  /** 自动添加和拖放共用摆位逻辑，预览用的也是最终画板坐标。 */
+  private placement(paths: string[], target?: DropTarget) {
+    const vp = this.vp.getBoundingClientRect();
+    const zoom = this.view.zoom;
+    const [x, y] = this.toWorld(vp.left + 10, vp.top + 10);
+    const area = { x, y, width: Math.max(0, vp.width - 20) / zoom, height: Math.max(0, vp.height - 20) / zoom };
+    const occupied: Rect[] = [...this.data.nodes];
+    for (const el of this.root.querySelectorAll<HTMLElement>(".sk-i-bar, .sk-l-lab, .sk-i-text, .sk-zoom")) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const [left, top] = this.toWorld(r.left, r.top);
+      // 落下后会选中新卡，给工具条里随选择出现的归类图标留位。
+      const extra = el.querySelector<HTMLElement>(".sk-organize-button")?.offsetWidth === 0 ? 32 : 0;
+      occupied.push({ x: left, y: top, width: (r.width + extra) / zoom, height: r.height / zoom });
+    }
+    let at: Point | undefined;
+    if (target) {
+      const [px, py] = this.toWorld(target.x, target.y);
+      const [gx, gy] = target.grab ?? [CARD_W / 2, CARD_H / 2];
+      at = [px - gx, py - gy];
+    }
+    return planDrop(paths, area, occupied, at, { w: CARD_W, h: CARD_H });
+  }
+
+  showPreview(paths: string[], target: DropTarget): void {
+    const plan = this.placement(paths, target);
+    if (this.preview.childElementCount !== plan.length) {
+      this.preview.empty();
+      plan.forEach(() => this.preview.createDiv({ cls: "sk-card sk-ghost" }));
+    }
+    plan.forEach((p, i) => pose(this.preview.children[i] as HTMLElement, p, 0));
+  }
+
+  clearPreview(): void {
+    this.preview.empty();
+  }
+
+  addFiles(paths: string[], target?: DropTarget): Item[] {
+    const fresh = [...new Set(paths)].filter((p) => !this.has(p));
+    if (!fresh.length) {
+      if (paths.length) this.locate(paths[0]);
+      return [];
+    }
+    this.ink.setMode("select");
+    this.clearSel();
+    const added = this.placement(fresh, target).map(({ file, x, y }) => {
+      const node: BoardNode = { id: crypto.randomUUID(), type: "file", file, x, y, width: CARD_W, height: CARD_H };
       this.data.nodes.push(node);
-      return this.mountNode(node);
+      const item = this.mountNode(node);
+      item.el.addClass("is-sel");
+      return item;
     });
-    if (added.length) this.host.changed();
+    this.host.changed();
+    this.showItems(added);
+    for (const item of added) settle(item.el);
     return added;
+  }
+
+  locate(path: string): void {
+    const item = [...this.items.values()].find((it) => it.node.file === path);
+    if (!item) return;
+    this.ink.setMode("select");
+    this.select(item, false);
+    this.showItems([item], true);
+  }
+
+  private showItems(items: Item[], center = false): void {
+    const nodes = items.map((it) => it.node);
+    const left = Math.min(...nodes.map((n) => n.x)), top = Math.min(...nodes.map((n) => n.y));
+    const right = Math.max(...nodes.map((n) => n.x + n.width)), bottom = Math.max(...nodes.map((n) => n.y + n.height));
+    const { width, height } = this.vp.getBoundingClientRect();
+    const v = this.view;
+    if (center || left * v.zoom + v.x < 0 || top * v.zoom + v.y < 0
+      || right * v.zoom + v.x > width || bottom * v.zoom + v.y > height) {
+      const maxZoom = center ? Math.max(1, v.zoom) : v.zoom;
+      v.zoom = Math.max(MIN_ZOOM, Math.min(maxZoom, (width - 24) / (right - left), (height - 110) / (bottom - top)));
+      // 一次选择超过最小缩放所能容纳的卡片时，仍让第一行在手边。
+      v.x = Math.max(12, (width - (right - left) * v.zoom) / 2) - left * v.zoom;
+      v.y = Math.max(Math.min(55, height / 4), (height - (bottom - top) * v.zoom) / 2) - top * v.zoom;
+      this.applyView();
+      this.host.viewChanged();
+    }
+    if (!this.root.inert) this.root.focus({ preventScroll: true });
   }
 
   selected(): Item[] {
@@ -176,12 +266,6 @@ export class BoardCanvas {
     const r = this.vp.getBoundingClientRect(), v = this.view;
     return [(cx - r.left - v.x) / v.zoom, (cy - r.top - v.y) / v.zoom];
   }
-  /** 画板可见区域正中间，新放上来的卡默认落在这里。 */
-  center(): Point {
-    const r = this.vp.getBoundingClientRect();
-    const [x, y] = this.toWorld(r.left + r.width / 2, r.top + r.height / 2);
-    return [x - CARD_W / 2, y - CARD_H / 2];
-  }
   applyView(): void {
     const v = this.view;
     for (const n of [this.vp, this.content]) {
@@ -194,5 +278,3 @@ export class BoardCanvas {
     this.ink.zoomed();
   }
 }
-
-const newId = () => `n${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}`;

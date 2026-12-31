@@ -1,5 +1,13 @@
 /* 拟物卡片盒。类名都带 sk- 前缀，免得和 Obsidian 或别的插件撞。颜色跟着 Obsidian 主题走（body.theme-dark）。 */
 .sk-view {
+  --sk-action: #29517d;
+  --sk-action-text: #fff;
+}
+.theme-dark .sk-view {
+  --sk-action: #a2c4e9;
+  --sk-action-text: #162638;
+}
+.sk-view {
   --sk-serif: "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", Georgia, serif;
   --sk-dim: 1;
   --sk-sel: color-mix(in srgb, #086ddd 45%, #24303f);
@@ -18,7 +26,9 @@
 }
 
 /* ── 画板：占卡堆栏以上的整块 ── */
-.sk-view { --sk-shelf-h: 236px; position: relative; }
+.sk-view { --sk-shelf-h: 218px; position: relative; container: cardbox / size; }
+.sk-view.sk-no-piles { --sk-shelf-h: 88px; }
+.sk-view.sk-read-error .sk-shelf { display: none; }
 .sk-board { position: absolute; left: 0; top: 0; right: 0; bottom: var(--sk-shelf-h); outline: none; -webkit-user-select: none; user-select: none; }
 .sk-viewport {
   position: absolute; inset: 0; overflow: hidden;
@@ -31,7 +41,18 @@
 }
 .sk-viewport.is-pan { cursor: grabbing; }
 .sk-content { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; transform: translate(var(--vx, 0), var(--vy, 0)) scale(var(--z, 1)); }
-.sk-zoom { position: absolute; right: 14px; top: 12px; font-family: var(--font-monospace); font-size: 11px; color: var(--text-muted); pointer-events: none; }
+.sk-zoom { position: absolute; right: 14px; top: 20px; font-family: var(--font-monospace); font-size: 12px; color: var(--text-muted); pointer-events: none; }
+.sk-picker-foot button:not(.sk-i-tool) { height: 30px; border-radius: 8px; font-size: var(--font-ui-small); }
+.sk-picker-field span, .sk-f-name span, .sk-shelf-empty span { display: flex; }
+.sk-f-name svg { width: 16px; height: 16px; }
+.sk-view button:disabled { opacity: .55; cursor: default; }
+.sk-board.sk-drop-over .sk-viewport { box-shadow: inset 0 0 0 2px var(--sk-sel); }
+.sk-preview { position: absolute; z-index: 60; pointer-events: none; }
+.sk-ghost {
+  border: 1.5px dashed var(--sk-sel); border-radius: 6px;
+  background: color-mix(in srgb, var(--sk-sel) 8%, transparent);
+}
+.sk-view button:focus-visible, .sk-view select:focus-visible { outline: 2px solid var(--sk-sel); outline-offset: 3px; }
 
 /* ── 卡片：色卡纸·改，扉页版式。纸色只用来区分笔记类型：文献不染色，闪念淡黄，永久深绿 ── */
 .sk-card {
@@ -58,18 +79,19 @@
   background: var(--face); color: var(--ink); box-shadow: var(--sk-sh-rest); filter: brightness(var(--sk-dim));
   transition: box-shadow 220ms;
 }
-.sk-front { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px 16px; text-align: center; }
-.sk-tag { max-width: 100%; margin-bottom: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; letter-spacing: .18em; color: var(--muted); }
+.sk-front { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 9px 14px; text-align: center; }
+.sk-tag { max-width: 100%; margin-bottom: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 15px; letter-spacing: .06em; color: var(--muted); }
 .sk-title {
   margin: 0; font-family: var(--sk-serif); font-size: 15.5px; line-height: 21px; font-weight: 600; color: var(--ink);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-wrap: pretty; overflow-wrap: anywhere;
 }
-.sk-date { position: relative; margin-top: 8px; padding-top: 7px; font-size: 9px; letter-spacing: .08em; font-variant-numeric: tabular-nums; color: var(--muted); }
+.sk-date { position: relative; margin-top: 6px; padding-top: 6px; font-size: 11px; line-height: 14px; letter-spacing: .04em; font-variant-numeric: tabular-nums; color: var(--muted); }
 .sk-date::before { content: ""; position: absolute; top: 0; left: 50%; width: 28px; margin-left: -14px; border-top: 1.5px solid var(--rule); }
+.sk-date:empty { display: none; }
 .sk-tiny { display: none; }
-.sk-back { transform: rotateY(180deg); display: flex; flex-direction: column; padding: 11px 13px 10px; text-align: left; }
-.sk-ex { margin: 0; font-size: 10.5px; line-height: 15px; color: var(--ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.sk-rows { margin-top: auto; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); font-size: 9.5px; line-height: 14px; color: var(--muted); }
+.sk-back { transform: rotateY(180deg); display: flex; flex-direction: column; padding: 7px 11px; text-align: left; }
+.sk-ex { margin: 0; font-size: 11px; line-height: 16px; color: var(--ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.sk-rows { margin-top: auto; padding-top: 3px; border-top: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); font-size: 11px; line-height: 15px; color: var(--muted); }
 .sk-rows div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sk-rows span { margin-right: 6px; font-weight: 600; }
 
@@ -79,6 +101,7 @@
 /* 选中环用 outline，不和悬停、拿起时的 box-shadow 抢同一个属性：
    原来写在 box-shadow 里，悬停规则优先级更高，鼠标一停在卡上选中环就被盖掉了。 */
 .sk-card.is-sel .sk-side { outline: 1.5px solid var(--sk-sel); outline-offset: 2px; }
+.sk-card.on-board.is-sel { z-index: 2; }
 /* 按下的那一刻：卡片微微浮起、影子变深，不等松手就有反馈。 */
 .sk-card.is-press .sk-in { --ls: 1.02; transition: transform 90ms ease-out; }
 .sk-card.is-press .sk-side { box-shadow: var(--sk-sh-hover); }
@@ -86,27 +109,26 @@
 .sk-card.is-drag { z-index: 50; transition: none; }
 .sk-card.is-drag .sk-in { --ls: 1.04; cursor: grabbing; transition: transform 120ms; }
 .sk-card.is-drag .sk-side { box-shadow: var(--sk-sh-lift); }
-/* 落定的动画会盖掉内层 transform，翻着面的卡不做，免得落地时翻回正面。 */
-.sk-card.is-settle:not(.is-flip) .sk-in { animation: sk-settle 140ms cubic-bezier(.3, .7, .3, 1); }
-@keyframes sk-settle { 0% { transform: scale(1.04) rotate(var(--tilt, 0deg)); } 60% { transform: scale(.99); } 100% { transform: none; } }
 /* 缺失：原笔记被删了，只剩虚线框，连线保留。 */
 .sk-card.is-miss .sk-side { background: transparent; box-shadow: none; filter: none; border: 1.25px dashed color-mix(in srgb, var(--text-normal) 34%, transparent); }
 .sk-card.is-miss .sk-title { color: var(--text-muted); font-weight: 500; }
 .sk-card.is-miss .sk-tag, .sk-card.is-miss .sk-date { color: var(--text-muted); }
 .sk-card.is-miss .sk-date::before { border-color: color-mix(in srgb, var(--text-normal) 30%, transparent); }
 /* 缩小态：只剩纸色和标题前 4 个字，字号按缩放反向放大，屏幕上保持可读。 */
-.sk-board.is-tiny .sk-card.on-board .sk-tag, .sk-board.is-tiny .sk-card.on-board .sk-title, .sk-board.is-tiny .sk-card.on-board .sk-date { display: none; }
-.sk-board.is-tiny .sk-card.on-board .sk-tiny { display: block; font-family: var(--sk-serif); font-weight: 600; font-size: calc(13px / var(--z)); letter-spacing: .04em; }
+.sk-board.is-tiny .sk-card .sk-tag, .sk-board.is-tiny .sk-card .sk-title, .sk-board.is-tiny .sk-card .sk-date { display: none; }
+.sk-board.is-tiny .sk-card .sk-front { padding: 4px; }
+.sk-board.is-tiny .sk-card .sk-tiny { display: block; font-family: var(--sk-serif); font-weight: 600; font-size: calc(13px / var(--z)); white-space: nowrap; }
 
 /* ── 读不出来的画板 ── */
 .sk-broken { max-width: 420px; margin: 18vh auto 0; padding: 0 24px; color: var(--text-normal); }
 .sk-broken-why { color: var(--text-muted); font-size: var(--font-ui-small); }
-@media (prefers-reduced-motion: reduce) { .sk-card, .sk-in { transition-duration: 1ms !important; } }
+
 
 /* ── 卡堆栏：画板下面一条底座，一排文件夹，太多时横向滚动 ── */
 .sk-shelf { position: absolute; left: 0; right: 0; bottom: 0; height: var(--sk-shelf-h); z-index: 3; background: color-mix(in srgb, var(--text-normal) 3%, var(--background-primary)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-normal) 8%, transparent); }
-.sk-strip { display: flex; gap: 32px; height: 100%; padding: 64px 28px 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
-.sk-shelf-empty { align-self: center; margin-top: -60px; color: var(--text-muted); font-size: var(--font-ui-small); }
+.sk-strip { display: flex; gap: 26px; height: 100%; padding: 48px 24px 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.sk-no-piles .sk-strip { padding: 0 20px 12px; }
+.sk-shelf-empty { display: flex; align-items: center; gap: 10px; color: var(--text-muted); font-size: var(--font-ui-small); overflow-wrap: anywhere; }
 .sk-folder { position: relative; flex: 0 0 190px; width: 190px; height: 140px; cursor: pointer; }
 .sk-f-back, .sk-f-front { position: absolute; left: 0; width: 190px; transition: filter 260ms, transform 320ms cubic-bezier(.2, .8, .2, 1); }
 .sk-f-cards { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
@@ -129,33 +151,180 @@
   background: linear-gradient(to bottom, color-mix(in srgb, var(--f-top) 84%, transparent) 0%, color-mix(in srgb, var(--f-bot) 97%, transparent) 62%);
   -webkit-backdrop-filter: blur(9px) saturate(1.1); backdrop-filter: blur(9px) saturate(1.1);
 }
-.sk-f-front svg { position: absolute; inset: 0; overflow: visible; }
-.sk-f-name { position: absolute; left: 16px; bottom: 30px; max-width: 158px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--f-ink); }
-.sk-f-count { position: absolute; left: 16px; bottom: 14px; font-family: var(--font-monospace); font-size: 10px; color: var(--f-ink-soft); }
-.sk-folder:hover .sk-f-front { transform: translateY(3px); }
+.sk-f-front > svg { position: absolute; inset: 0; overflow: visible; }
+.sk-f-name { position: absolute; left: 16px; bottom: 32px; max-width: 158px; white-space: nowrap; font-size: 14px; font-weight: 550; color: var(--f-ink); display: flex; align-items: center; gap: 5px; }
+.sk-f-name span:last-child { display: block; overflow: hidden; text-overflow: ellipsis; }
+.sk-f-count { position: absolute; left: 16px; bottom: 14px; font-family: var(--font-monospace); font-size: 11px; color: var(--f-ink-soft); }
+.sk-folder .sk-folder-hit, .sk-folder .sk-folder-hit:hover {
+  position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; border-radius: 14px;
+  border: 0; padding: 0; background: transparent; box-shadow: none; cursor: pointer;
+  transition: box-shadow 100ms ease-out;
+}
+.sk-folder .sk-folder-hit:active { box-shadow: inset 0 3px 12px rgba(0,0,0,.13); }
+.sk-view .sk-folder .sk-folder-hit:focus-visible { outline: none; }
+.sk-folder:has(.sk-folder-hit:focus-visible) .sk-f-back { outline: 2px solid var(--sk-sel); outline-offset: 3px; }
+.sk-folder { transition: opacity 240ms; }
+.sk-folder.is-open .sk-peek, .sk-folder.is-flying .sk-peek,
+.sk-folder.is-flying .sk-f-front, .sk-folder.is-receiving .sk-f-front { visibility: hidden; }
+.sk-folder:where(:not(:has(button:disabled))):hover .sk-f-front { transform: translateY(3px); }
+.sk-folder:has(.sk-folder-hit:disabled) { opacity: .52; cursor: default; }
+.sk-folder:where(:has(.sk-folder-hit:active)) .sk-f-front { transform: translateY(6px); transition-duration: 90ms; }
 .sk-folder.is-open .sk-f-front { transform: translateY(6px); }
-.sk-folder.is-dim .sk-f-back, .sk-folder.is-dim .sk-f-front, .sk-folder.is-dim .sk-f-cards { filter: brightness(1.04) contrast(.55) saturate(.4); }
-.theme-dark .sk-folder.is-dim .sk-f-back, .theme-dark .sk-folder.is-dim .sk-f-front, .theme-dark .sk-folder.is-dim .sk-f-cards { filter: brightness(.5) saturate(.5); }
+.sk-folder.is-dim:not(.is-target, .is-flying, .is-receiving, :hover, :focus-within) { opacity: .66; }
+.sk-folder.is-target .sk-f-back {
+  box-shadow: 0 0 0 2px var(--sk-sel), 0 18px 32px -13px color-mix(in srgb, black 45%, transparent);
+}
+.sk-folder.is-target .sk-f-front { transform: translateY(10px); }
+.sk-folder.is-target .sk-f-cards { transform: translateY(5px); }
+.sk-f-cards { transition: transform 180ms cubic-bezier(.2,.8,.2,1); }
 
-/* ── 打开一堆：画板压暗，卡片飞到最上面那一层散开 ── */
-.sk-scrim { position: absolute; left: 0; top: 0; right: 0; bottom: var(--sk-shelf-h); z-index: 2; background: color-mix(in srgb, var(--background-primary) 86%, transparent); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); opacity: 0; pointer-events: none; transition: opacity 260ms; }
-.sk-spread-open .sk-scrim { opacity: 1; pointer-events: auto; }
-.sk-dragging .sk-scrim { opacity: .2; }
-.sk-layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
-.sk-card.sk-fly.is-out { pointer-events: auto; }
-.sk-dragging .sk-card.sk-fly.is-out:not(.is-drag) { opacity: .18; }
-.sk-card.sk-fly.is-out:not(.is-on):hover .sk-side { box-shadow: var(--sk-sh-hover); }
-.sk-card.is-pop { animation: sk-pop 260ms ease-out; }
-@keyframes sk-pop { from { opacity: 0; } to { opacity: 1; } }
-/* 卡堆里已经在画板上的那张：纸面压暗、影子收平、左下角一个小圆点，拖不动。 */
-.sk-card.is-on .sk-side { box-shadow: 0 0 0 .5px rgba(40,40,40,.16), 0 1px 2px rgba(30,30,30,.12); background: color-mix(in srgb, var(--face) 84%, #9a9a95); }
+/* 浮层跨过画板与卡堆栏两个滚动区域，夹口仍盖在卡片前面。 */
+.sk-view:has(> .sk-carried) .sk-l-port { visibility: hidden; }
+.sk-flight { position: absolute; top: 0; left: 0; z-index: 5; pointer-events: none; }
+.sk-flight-edge { position: absolute; left: 0; top: 0; width: 100cqw; height: 100cqh; }
+.sk-flight .sk-card, .sk-flight .sk-lip, .sk-carried { pointer-events: none; transition: none; }
+.sk-flight .sk-top-paper { z-index: 1; }
+.sk-flight .sk-lip { position: absolute; top: 0; left: 0; z-index: 2; transform-origin: 0 0; }
+.sk-choice.is-flying { opacity: 0; }
+.sk-view .sk-card.sk-carried { z-index: 6; }
+.sk-carried .sk-in { transition: transform 100ms ease-out; }
+
+/* ── 摊开：保留搜索和选中项，只让候选卡片滚动 ── */
+.sk-spread-open .sk-i-bar { visibility: hidden; }
+.sk-dragging .sk-i-bar { visibility: visible; }
+.sk-layer {
+  position: absolute; inset: 0 0 var(--sk-shelf-h); z-index: 4; display: flex;
+  flex-direction: column; transition: opacity 190ms ease-out;
+  background: color-mix(in srgb, var(--background-primary) 87%, transparent);
+  backdrop-filter: blur(3px);
+}
+.sk-layer:empty { display: none; }
+.sk-dragging .sk-layer { opacity: 0; transition-duration: 110ms; }
+.sk-picker-head, .sk-picker-foot {
+  flex: none; display: flex; align-items: center; gap: 10px;
+  padding: 12px 20px; color: var(--text-normal); background: var(--background-primary);
+}
+.sk-picker-head { border-bottom: 1px solid var(--background-modifier-border); }
+.sk-picker-head select { max-width: min(28%, 210px); min-width: 84px; height: 32px; font-size: var(--font-ui-small); text-overflow: ellipsis; }
+.sk-picker-field { flex: 1; max-width: 460px; min-width: 0; position: relative; }
+.sk-picker-field span { position: absolute; top: 8px; left: 10px; color: var(--text-muted); pointer-events: none; }
+.sk-picker-field svg { width: 16px; height: 16px; }
+.sk-picker-field input[type="search"] { display: block; width: 100%; height: 32px; padding: 0 8px 0 33px; background: var(--background-secondary); }
+.sk-picker-field input[type="search"]::placeholder, .sk-destination input[type="search"]::placeholder { color: var(--text-muted); opacity: 1; }
+.sk-picker-field input[type="search"]:focus { box-shadow: 0 0 0 1.5px var(--sk-sel); }
+.sk-picker-head .clickable-icon { margin-left: auto; width: 30px; height: 30px; flex: none; }
+.sk-match-count, .sk-picker-hint { font-size: var(--font-ui-small); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.sk-picker-foot { min-height: 54px; justify-content: flex-end; border-top: 1px solid var(--background-modifier-border); }
+.sk-picker-hint, .sk-picker-foot .sk-choice-clear { margin-right: auto; }
+.sk-picker-foot .sk-choice-count, .sk-picker-foot .sk-choice-clear {
+  padding-inline: 4px; box-shadow: none; color: var(--sk-sel); background: transparent;
+}
+.sk-picker-foot .sk-choice-clear { color: var(--text-muted); }
+.sk-picker-foot .sk-choice-count:hover, .sk-picker-foot .sk-choice-clear:hover { background: var(--background-modifier-hover); }
+.sk-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(184px, 100%), 1fr));
+  justify-items: center; align-content: start; gap: 38px 8px; padding: 26px 16px 36px;
+  overflow: auto; overscroll-behavior: contain; flex: 1; scrollbar-width: thin;
+}
+.sk-grid button.sk-choice, .sk-grid button.sk-choice:hover, .sk-grid button.sk-choice:active {
+  width: 168px; height: 112px; padding: 0; position: relative; border-radius: 7px;
+  overflow: visible; color: var(--text-normal); border: 0; box-shadow: none; background: transparent;
+  cursor: grab; touch-action: none; scroll-margin: 24px;
+}
+.sk-choice .sk-fly { pointer-events: none; white-space: normal; }
+.sk-choice[aria-pressed]:hover .sk-in { --hy: -3px; }
+.sk-choice[aria-pressed]:active .sk-in { --ls: 1.02; transition-duration: 90ms; }
+.sk-choice:hover .sk-side { box-shadow: var(--sk-sh-hover); }
+.sk-choice[aria-pressed="true"]::after {
+  content: "✓"; display: grid; place-items: center; position: absolute; right: -6px; top: -7px;
+  height: 20px; width: 20px; border-radius: 50%; font-weight: 600; font-size: 13px;
+  background: var(--sk-action); color: var(--sk-action-text); box-shadow: 0 0 0 2px var(--background-primary);
+}
+.sk-choice-path { position: absolute; top: calc(100% + 6px); inset-inline: 0; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+/* 已放在画板上的卡：压淡纸面、收平阴影，给左下角留一颗墨点。 */
+.sk-card.is-on .sk-side {
+  box-shadow: 0 0 0 .5px rgba(40,40,40,.16), 0 1px 2px rgba(30,30,30,.12);
+  background: color-mix(in srgb, var(--face) 84%, #9a9a95);
+  filter: brightness(var(--sk-dim)) saturate(.55);
+}
 .sk-card.is-on .sk-title { font-weight: 500; color: var(--muted); }
-.sk-card.is-on .sk-front::after { content: ""; position: absolute; bottom: 10px; left: 11px; width: 5px; height: 5px; border-radius: 50%; background: var(--rule); }
-.sk-card.is-on .sk-in { cursor: default; }
-.sk-more { position: absolute; width: 168px; height: 112px; display: grid; place-items: center; border: 1px dashed color-mix(in srgb, var(--text-normal) 28%, transparent); border-radius: 6px; font-family: var(--font-monospace); font-size: 11px; color: var(--text-muted); opacity: 0; pointer-events: auto; cursor: pointer; transition: opacity 240ms 380ms; }
-.sk-more.is-on { opacity: 1; }
-.sk-more:hover { color: var(--text-normal); border-color: var(--sk-sel); }
+.sk-card.is-on .sk-front::after {
+  content: ""; position: absolute; bottom: 10px; left: 11px;
+  width: 5px; height: 5px; border-radius: 50%; background: var(--rule);
+}
+.sk-grid button.sk-choice:not([aria-pressed]) { cursor: pointer; }
+.sk-no-match { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--text-muted); font-size: var(--font-ui-small); }
 .sk-view:focus { outline: none; }
+
+/* 只有尚未指定目的地时，才在卡堆栏上沿显示查找框。 */
+.sk-destination {
+  position: absolute; top: 0; left: 0; right: 0; height: 44px; padding: 0 24px;
+  display: flex; align-items: center; gap: 10px; z-index: 5; font-size: var(--font-ui-small);
+}
+.sk-destination input[type="search"] { width: min(300px, 50%); height: 30px; min-width: 0; }
+.sk-destination input[type="search"]:focus { box-shadow: 0 0 0 1.5px var(--sk-sel); }
+.sk-destination input[aria-invalid="true"] { box-shadow: 0 0 0 1px var(--text-error); }
+.sk-destination .sk-new-pile { flex: none; font-size: var(--font-ui-small); }
+.sk-destination .clickable-icon { margin-left: auto; }
+.sk-picking .sk-folder-hit:not(:disabled) { cursor: copy; }
+.sk-picking .sk-shelf-empty { display: none; }
+.sk-picking .sk-folder:where(:not(.sk-pending)):hover .sk-f-front { transform: translateY(8px); }
+
+/* 归类已生效。浮条只占一行，鼠标移入或键盘停留时保留撤回入口。 */
+.sk-undo {
+  position: absolute; left: 50%; bottom: calc(var(--sk-shelf-h) + 14px); transform: translateX(-50%);
+  z-index: 7; display: flex; align-items: center; width: max-content; max-width: min(320px, 100% - 24px);
+  padding: 4px 5px 4px 14px; gap: 4px; border-radius: 11px; font-size: var(--font-ui-small);
+  color: var(--text-normal); background: var(--background-primary);
+  box-shadow: 0 0 0 1px var(--background-modifier-border), 0 8px 24px -6px rgba(0,0,0,.2);
+}
+.sk-undo > span { min-width: 0; margin-right: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sk-undo button { height: 30px; flex-shrink: 0; font-size: inherit; padding: 0 8px; color: var(--sk-sel); box-shadow: none; background: transparent; }
+.sk-undo button:hover { background: var(--background-modifier-hover); }
+.sk-undo .clickable-icon { color: var(--text-muted); width: 28px; padding: 0; }
+.sk-undo .clickable-icon svg { width: 14px; height: 14px; }
+.sk-dragging .sk-undo, .sk-picking .sk-undo { visibility: hidden; }
+.sk-spread-open .sk-undo { bottom: calc(var(--sk-shelf-h) + 68px); }
+@container cardbox (max-width: 900px) {
+  .sk-undo { bottom: calc(var(--sk-shelf-h) + 65px); }
+}
+@container cardbox (max-width: 510px) {
+  .sk-picker-head, .sk-picker-foot { padding: 8px 10px; gap: 6px; flex-wrap: wrap; }
+  .sk-picker-head select { max-width: 38%; min-width: min(104px, 45%); }
+  .sk-picker-head .sk-match-count:not(.is-reviewing) { display: none; }
+  .sk-picker-field input[type="search"] { font-size: 12px; }
+  .sk-picker-hint { flex: 1; min-width: 70px; font-size: 12px; }
+  .sk-picker-foot button:not(.sk-i-tool) { font-size: 12px; padding-inline: 7px; }
+  .sk-grid { padding-inline: 9px; gap: 34px 2px; }
+  .sk-destination { padding-inline: 10px; gap: 6px; }
+  .sk-destination-title { display: none; }
+  .sk-destination input[type="search"] { flex: 1; }
+  .sk-destination .sk-new-pile { padding-inline: 7px; font-size: 12px; }
+}
+@container cardbox (max-height: 580px) or (max-width: 470px) {
+  .sk-board, .sk-shelf, .sk-layer, .sk-undo { --sk-shelf-h: 152px; }
+  .sk-no-piles .sk-board, .sk-no-piles .sk-shelf, .sk-no-piles .sk-layer, .sk-no-piles .sk-undo { --sk-shelf-h: 68px; }
+  .sk-strip { padding: 26px 12px 0; gap: 14px; }
+  .sk-no-piles .sk-strip { padding: 0 14px 8px; }
+  .sk-folder { zoom: .75; }
+  .sk-destination { height: 36px; }
+  .sk-picking .sk-strip { padding-top: 36px; }
+  .sk-f-name { font-size: 17px; }
+  .sk-f-count { font-size: 14.75px; }
+  .sk-picker-head, .sk-picker-foot { min-height: 0; padding-block: 6px; }
+}
+@container cardbox (max-width: 320px) {
+  .sk-picker-head select { min-width: 0; max-width: 35%; }
+  .sk-picker-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sk-picker-foot .sk-choice-count, .sk-picker-foot .sk-choice-clear { padding-inline: 2px; }
+  .sk-grid { padding-inline: 6px; }
+}
+@container cardbox (max-height: 400px) {
+  .sk-board, .sk-shelf, .sk-layer, .sk-undo { --sk-shelf-h: 120px; }
+  .sk-folder { zoom: .58; }
+  .sk-strip { padding-top: 22px; }
+  .sk-grid { padding-block: 12px; row-gap: 24px; }
+}
 
 /* ── 连线：在卡片下面，随画板一起平移缩放 ── */
 .sk-view { --sk-l-ink: color-mix(in srgb, #24303f 46%, transparent); --sk-l-ink-soft: color-mix(in srgb, #24303f 22%, transparent); --sk-l-text: #3e4757; }
@@ -248,16 +417,27 @@
 .sk-i-bar {
   position: absolute; left: 14px; bottom: 14px; z-index: 1;
   display: flex; align-items: center; gap: 2px; padding: 4px;
+  max-width: calc(100% - 28px); flex-wrap: wrap;
   border-radius: 11px; background: var(--background-primary);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-normal) 10%, transparent), 0 6px 16px -8px color-mix(in srgb, black 30%, transparent);
 }
 .sk-view .sk-i-tool { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 8px; color: var(--text-muted); }
+.sk-view .sk-organize-button { display: none; }
+.sk-board:has(.on-board.is-sel:not(.is-miss)) .sk-organize-button { display: grid; }
 .sk-view .sk-i-tool svg { width: 17px; height: 17px; stroke-width: 1.75; }
 .sk-view .sk-i-tool:hover { color: var(--text-normal); }
 .sk-view .sk-i-tool.is-active { background: color-mix(in srgb, var(--sk-sel) 14%, var(--background-primary)); color: var(--sk-sel); }
+.sk-picker-foot .sk-i-tool { flex: none; }
+.sk-picker-foot .sk-i-tool:enabled { color: var(--sk-sel); }
 .sk-i-sep, .sk-i-dots { display: none; }
-.sk-i-colors .sk-i-sep { display: block; width: 1px; height: 18px; margin: 0 5px; background: color-mix(in srgb, var(--text-normal) 12%, transparent); }
+.sk-tool-sep, .sk-i-colors .sk-i-sep { display: block; width: 1px; height: 18px; margin: 0 5px; background: color-mix(in srgb, var(--text-normal) 12%, transparent); }
 .sk-i-colors .sk-i-dots { display: flex; gap: 6px; padding-right: 4px; }
+@container cardbox (max-width: 360px) {
+  .sk-i-bar { gap: 1px; left: 10px; max-width: calc(100% - 20px); }
+  .sk-i-bar .sk-i-tool { width: 27px; height: 28px; }
+  .sk-i-colors .sk-i-sep { display: none; }
+  .sk-i-colors .sk-i-dots { padding: 5px; }
+}
 .sk-view .sk-i-dot { width: 16px; height: 16px; min-width: 0; padding: 0; border: 0; border-radius: 50%; box-shadow: none; cursor: pointer; }
 .sk-view .sk-i-dot[data-c="ink"] { background: var(--sk-i-ink); }
 .sk-view .sk-i-dot[data-c="rust"] { background: var(--sk-i-rust); }
@@ -286,3 +466,10 @@
   background: transparent; box-shadow: none; font-size: 11px; color: var(--text-muted); cursor: pointer;
 }
 .sk-view .sk-palette-auto:hover, .sk-view .sk-palette-auto.is-active { background: var(--background-modifier-hover); color: var(--text-normal); box-shadow: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-view .sk-card, .sk-view .sk-card .sk-in, .sk-view .sk-f-front, .sk-view .sk-f-back, .sk-view .sk-f-cards,
+  .sk-view .sk-layer { transition: opacity 150ms; }
+  .sk-view .sk-card .sk-in { transform: rotateY(var(--fy, 0deg)); }
+  .sk-view .sk-folder .sk-f-front, .sk-view .sk-folder .sk-f-cards { transform: none; }
+}

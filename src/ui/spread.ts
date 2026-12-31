@@ -1,177 +1,430 @@
-import type { Pile } from "../core";
-import { CARD_H, CARD_W, makeCard, pose, resetTilt, tilter } from "./card";
+import { prepareFuzzySearch, setIcon } from "obsidian";
+import type { Pile, Point, VaultNote } from "../core";
+import type { DropTarget } from "./canvas";
+import { CARD_H, CARD_W, makeCard, pose } from "./card";
+import { PaperHand } from "./folder-motion";
 import type { Shelf } from "./shelf";
 
-type Pose = { x: number; y: number; r: number; s: number };
-export interface FolderEls { el: HTMLElement; cards: HTMLElement; }
-interface Fly { path: string; el: HTMLElement; home: Pose; out: Pose; order: number; t?: number; }
+/** 同名的领域与待归类文件夹可以同时存在。 */
+export const pileKey = (pile?: Pile) => !pile ? "all" : pile.pending ? "pending" : "domain:" + pile.name;
 
-/** 收在文件夹里时的缩放：宽不超过文件夹，竖着不露出前片。 */
-const SP = Math.min(0.68, 100 / CARD_W, 104 / CARD_H);
-const T_RISE = 200, T_FLY = 480, CX = 196, CY = 146;
+const BATCH = 40;
 
-/** 文件夹里露出上沿的那三张（文件夹坐标）。 */
-export const peekPose = (i: number): Pose => ({ x: 14 + i * 30, y: 12 - i * 3, r: [-5, 1.5, 6][i], s: SP });
-/** 悬停文件夹时，露出的三张往上抽出一截、错开角度。 */
-export const liftPose = (i: number): Pose => ({ x: 14 + i * 30 + [-10, 0, 10][i], y: 12 - i * 3 - [26, 38, 30][i], r: [-9, 2, 10][i], s: SP });
-const hiddenPose = (): Pose => ({ x: 20, y: Math.min(50, 136 - SP * CARD_H), r: 0, s: SP * 0.97 });
-/** 抽出来的中转位置：越过前片上沿、排成一把小扇子，横向只在本文件夹宽度内展开。 */
-const above = (c: Fly): Pose => { const k = (c.order % 5) - 2; return { x: c.home.x + k * 16, y: -60, r: k * 3, s: 0.8 }; };
-const rng = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-const hash = (s: string) => [...s].reduce((a, ch) => (a * 31 + ch.codePointAt(0)!) >>> 0, 17);
-
-/**
- * 打开的一个卡堆。两段动画，图层不会错乱：
- * 抽出时卡片先在文件夹里（后片和前片之间）竖直抽出，越过前片上沿以后才换到最上面的浮层，再飞到散开的位置；
- * 收回时反过来，先飞回文件夹上方，换回文件夹里，再竖直插回去。
- */
+/** 全库和单个卡堆共用挑卡界面。选中项跟随笔记路径，搜索和滚动都不丢选择。 */
 export class Spread {
-  private cards: Fly[] = [];
-  private more: HTMLElement | null = null;
-  private closing = false;
+  key = "all";
+  private target?: DropTarget;
+  private scope: HTMLSelectElement;
+  private search: HTMLInputElement;
+  private grid: HTMLElement;
+  private more: IntersectionObserver;
+  private count: HTMLElement;
+  private hint: HTMLElement;
+  private chosen: HTMLButtonElement;
+  private clear: HTMLButtonElement;
+  private place: HTMLButtonElement;
+  private organize: HTMLButtonElement;
+  private selected = new Set<string>();
+  private matches: VaultNote[] = [];
+  private duplicates = new Set<string>();
+  private showingSelected = false;
+  private shown = 0;
+  private dragging = false;
+  private refreshAfterDrag = false;
+  private cancelDrag?: () => void;
+  private anchor?: HTMLElement;
 
-  constructor(private shelf: Shelf, readonly pile: Pile, private folder: FolderEls) {}
-
-  /** lifted：点下去时鼠标还停在文件夹上，露出的三张正处在抽出一截的样子，从那里接着飞。 */
-  open(lifted: boolean): void {
-    const { w, h } = this.shelf.area();
-    const cols = Math.max(2, Math.floor((w - 40) / CX)), rows = Math.max(1, Math.floor((h - 32) / CY));
-    // 格子里随机空出一成，留出空当；同一个卡堆每次散开的样子一样。
-    const r = rng(hash(this.pile.name));
-    const cells = [...Array(cols * rows).keys()];
-    const nEmpty = Math.max(1, Math.round(cells.length * 0.12));
-    const empty = new Set(cells.slice().sort(() => r() - 0.5).slice(0, nEmpty));
-    const used = cells.filter((c) => !empty.has(c));
-    const shift = Array.from({ length: rows }, () => (r() - 0.5) * 16);
-    const gx = (w - cols * CX) / 2, gy = Math.max(16, (h - rows * CY) / 2);
-    const cell = (c: number) => ({ x: gx + (c % cols) * CX + (CX - CARD_W) / 2, y: gy + Math.floor(c / cols) * CY + (CY - CARD_H) / 2 });
-
-    const list = this.pile.cards.slice(0, used.length);
-    this.cards = list.map((note, i) => {
-      const el = makeCard(note, note.path, this.pile.name);
-      el.addClass("sk-fly");
-      const p = cell(used[i]), row = Math.floor(used[i] / cols);
-      const c: Fly = {
-        path: note.path, el, order: i,
-        home: i < 3 ? peekPose(i) : hiddenPose(),
-        out: { x: p.x + shift[row] + (r() - 0.5) * 18, y: p.y + (r() - 0.5) * 12, r: (r() - 0.5) * 7, s: 1 },
-      };
-      this.folder.cards.appendChild(el);
-      pose(el, i < 3 && lifted ? liftPose(i) : c.home, 0);
-      this.bindDrag(c);
-      return c;
+  constructor(private shelf: Shelf) {
+    const panel = shelf.layer;
+    const header = panel.createDiv({ cls: "sk-picker-head" });
+    this.scope = header.createEl("select", { cls: "dropdown", attr: { "aria-label": "查找范围" } });
+    this.scope.onchange = () => {
+      const pile = shelf.host.piles().find((p) => pileKey(p) === this.scope.value);
+      if (pile) shelf.folder(pileKey(pile))?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      this.open(pile, this.target);
+    };
+    const field = header.createDiv({ cls: "sk-picker-field" });
+    setIcon(field.createSpan(), "search");
+    this.search = field.createEl("input", {
+      attr: { type: "search", "aria-label": "搜索笔记", placeholder: "标题、路径或领域" },
     });
-    this.refreshOn();
-    // 露出的三张最后插进去，压在其余卡片上面。
-    this.cards.slice(0, 3).forEach((c) => this.folder.cards.appendChild(c.el));
-    this.cards.forEach((c) => this.fly(c, c.order * 18));
+    this.search.oninput = () => {
+      shelf.motion.stop();
+      this.filter();
+    };
+    this.search.onkeydown = (e) => this.searchKey(e);
+    this.count = header.createSpan({ cls: "sk-match-count", attr: { "aria-live": "polite" } });
+    const close = header.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "收起卡堆", "aria-keyshortcuts": "Escape" } });
+    setIcon(close, "x");
+    close.onclick = () => shelf.close();
 
-    const rest = this.pile.cards.length - list.length;
-    if (rest > 0) {
-      const p = cell([...empty].pop()!);
-      this.more = this.shelf.layer.createDiv({ cls: "sk-more", text: `还有 ${rest} 张 · 搜索` });
-      Object.assign(this.more.style, { left: `${p.x}px`, top: `${p.y}px` });
-      this.more.onclick = () => this.shelf.host.more(this.pile);
-      window.setTimeout(() => this.more?.addClass("is-on"), 0);
+    this.grid = panel.createDiv({ cls: "sk-grid" });
+    // 观察最后一张卡，宽屏一次放得下整批时也能继续加载。
+    this.more = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting && e.target === this.grid.lastElementChild)) this.appendBatch();
+    }, { root: this.grid, rootMargin: "240px 0px" });
+    this.grid.onscroll = () => { if (this.grid.scrollTop) shelf.motion.stop(); };
+    this.grid.onkeydown = (e) => this.gridKey(e);
+    this.grid.onclick = (e) => {
+      if (e.target === this.grid) shelf.close();
+    };
+    const footer = panel.createDiv({ cls: "sk-picker-foot" });
+    this.hint = footer.createSpan({ cls: "sk-picker-hint" });
+    this.chosen = footer.createEl("button", { cls: "sk-choice-count" });
+    this.chosen.onclick = () => {
+      this.showingSelected = !this.showingSelected;
+      this.filter();
+    };
+    this.clear = footer.createEl("button", { cls: "sk-choice-clear", text: "清空" });
+    this.clear.onclick = () => {
+      this.selected.clear();
+      this.showingSelected = false;
+      this.filter();
+      this.search.focus();
+    };
+    this.place = footer.createEl("button", { cls: "sk-place sk-i-tool clickable-icon" });
+    this.place.onclick = () => this.confirm(this.matches[0]?.path, true);
+    this.organize = footer.createEl("button", {
+      cls: "sk-file-cards sk-i-tool clickable-icon",
+      attr: { "aria-label": "归入卡堆", "aria-keyshortcuts": "Enter" },
+    });
+    setIcon(this.organize, "folder-input");
+    this.organize.onclick = () => shelf.host.organize([...this.selected]);
+  }
+
+  open(pile?: Pile, target?: DropTarget): void {
+    this.shelf.cancelPick(false);
+    if (this.anchor && this.key !== pileKey(pile)) this.shelf.motion.fan(this.anchor, this, false);
+    if ((this.key === "pending") !== !!pile?.pending) this.selected.clear();
+    this.key = pileKey(pile);
+    this.target = target;
+    this.search.value = "";
+    this.showingSelected = false;
+    this.refresh(true);
+    this.focus();
+  }
+
+  focus(): void {
+    (this.showingSelected ? this.chosen : this.search).focus({ preventScroll: true });
+  }
+
+  /** 只在当前文件夹仍存在时保留作用域，避免改名或归类后误选旧卡。 */
+  refresh(animate = false): void {
+    if (this.dragging) {
+      this.refreshAfterDrag = true;
+      return;
+    }
+    const piles = this.shelf.host.piles();
+    if (this.key !== "all" && !piles.some((p) => pileKey(p) === this.key)) {
+      this.shelf.close();
+      return;
+    }
+    this.scope.empty();
+    this.scope.createEl("option", { text: "全部笔记", value: "all" });
+    for (const pile of piles) {
+      const text = pile.name === "待归类" && !pile.pending ? "#" + this.shelf.host.prefix() + pile.name : pile.name;
+      this.scope.createEl("option", { text, value: pileKey(pile) });
+    }
+    this.scope.value = this.key;
+    this.anchor = this.shelf.markOpen(this.key);
+    const all = this.shelf.host.cards();
+    const available = this.key === "pending" ? piles.find((p) => p.pending)?.cards ?? [] : all;
+    const valid = new Set(available.map((n) => n.path));
+    for (const path of this.selected) {
+      if (!valid.has(path) || (this.key !== "pending" && this.shelf.host.onBoard(path))) this.selected.delete(path);
+    }
+    const seen = new Set<string>();
+    this.duplicates.clear();
+    for (const note of all) {
+      if (seen.has(note.title)) this.duplicates.add(note.title);
+      seen.add(note.title);
+    }
+    if (!this.selected.size) this.showingSelected = false;
+    this.filter(!animate);
+    if (animate && this.anchor) this.shelf.motion.fan(this.anchor, this, true);
+  }
+
+  /** 首次打开、筛选和调整分栏时都先补齐视口，包含只露出一角的边缘行。 */
+  fillViewport(): HTMLElement {
+    const bottom = this.grid.getBoundingClientRect().bottom;
+    while (this.shown < this.matches.length && this.grid.lastElementChild
+      && this.grid.lastElementChild.getBoundingClientRect().top < bottom + CARD_H) {
+      this.appendBatch();
+    }
+    return this.grid;
+  }
+
+  private filter(keepScroll = false): void {
+    const previous = this.matches;
+    const pile = this.shelf.host.piles().find((p) => pileKey(p) === this.key);
+    const all = this.shelf.host.cards();
+    const cards = this.showingSelected ? all.filter((n) => this.selected.has(n.path)) : pile?.cards ?? all;
+    this.search.parentElement?.toggle(!this.showingSelected);
+    this.scope.toggle(!this.showingSelected);
+    const query = this.showingSelected ? "" : this.search.value.trim();
+    if (query) {
+      const match = prepareFuzzySearch(query);
+      const ranked: { note: VaultNote; score: number }[] = [];
+      for (const note of cards) {
+        const hit = match(`${note.title} ${note.domains.join(" ")} ${note.path}`);
+        if (hit) ranked.push({ note, score: hit.score });
+      }
+      this.matches = ranked.sort((a, b) => b.score - a.score).map((result) => result.note);
+    } else {
+      this.matches = cards;
+    }
+    // 库索引或画板更新时尽量复用眼前这批卡，保留焦点、滚动和正在进行的动作。
+    if (keepScroll && this.shown && previous.length === this.matches.length
+      && previous.slice(0, this.shown).every((n, i) => (n === this.matches[i] || JSON.stringify(n) === JSON.stringify(this.matches[i]))
+        && this.duplicates.has(n.title) === !!this.grid.children[i].querySelector(".sk-choice-path"))) {
+      this.refreshOn();
+      return;
+    }
+    const top = keepScroll ? this.grid.scrollTop : 0;
+    const limit = keepScroll ? Math.max(BATCH, this.shown) : BATCH;
+    const focused = keepScroll ? this.grid.querySelector<HTMLElement>(".sk-choice:focus")?.dataset.path : undefined;
+    this.more.disconnect();
+    this.grid.empty();
+    this.shown = 0;
+    this.count.setText(`${this.showingSelected ? "已选 " : ""}${this.matches.length} 张`);
+    this.count.toggleClass("is-reviewing", this.showingSelected);
+    if (this.matches.length) {
+      this.appendBatch(limit);
+    } else {
+      const empty = this.grid.createDiv({ cls: "sk-no-match" });
+      empty.createSpan({ text: query ? "没有匹配的笔记" : "写好一篇笔记后，就可以把它放上画板。" });
+      if (query && pile) {
+        const reset = empty.createEl("button", { text: "在全部笔记中搜索" });
+        reset.onclick = () => {
+          this.open(undefined, this.target);
+          this.search.value = query;
+          this.filter();
+        };
+      }
+    }
+    this.grid.scrollTop = top;
+    if (focused) {
+      const el = this.grid.querySelector<HTMLElement>(`.sk-choice[data-path="${CSS.escape(focused)}"]`);
+      (el ?? (this.showingSelected ? this.chosen : this.search)).focus({ preventScroll: true });
+    }
+    this.feedback();
+    this.fillViewport();
+  }
+
+  private appendBatch(limit = BATCH): void {
+    this.more.disconnect();
+    const end = Math.min(this.matches.length, this.shown + limit);
+    for (; this.shown < end; this.shown++) {
+      const note = this.matches[this.shown];
+      const button = this.grid.createEl("button", { cls: "sk-choice", attr: { type: "button" } });
+      // Tab 可以直接从候选区进入底部操作，方向键在卡片之间移动。
+      button.tabIndex = this.shown === 0 ? 0 : -1;
+      button.dataset.path = note.path;
+      const card = makeCard(note, note.path, this.key.startsWith("domain:") ? this.key.slice(7) : undefined);
+      card.addClass("sk-fly");
+      card.setAttribute("aria-hidden", "true");
+      // 稳定的错位，搜索、清空再摊开时同一张纸仍是原来的角度。
+      let seed = 17;
+      for (const ch of note.path) seed = (seed * 31 + ch.codePointAt(0)!) >>> 0;
+      pose(card, { x: seed % 9 - 4, y: (seed >> 8 & 7) - 3, r: ((seed >> 16 & 31) - 15) / 5 }, 0);
+      button.appendChild(card);
+      if (this.duplicates.has(note.title)) {
+        const folder = note.path.slice(0, note.path.lastIndexOf("/") + 1);
+        button.createSpan({ cls: "sk-choice-path", text: folder || "库根目录" });
+      }
+      this.updateChoice(button, note);
+      this.bindDrag(button, note.path);
+    }
+    if (this.shown < this.matches.length && this.grid.lastElementChild) this.more.observe(this.grid.lastElementChild);
+  }
+
+  private updateChoice(button: HTMLElement, note: VaultNote): void {
+    const card = button.querySelector<HTMLElement>(".sk-fly")!;
+    const on = this.shelf.host.onBoard(note.path);
+    const locate = on && this.key !== "pending";
+    const label = this.duplicates.has(note.title) ? note.path.replace(/\.md$/u, "") : note.title;
+    if (locate) this.selected.delete(note.path);
+    if (!note.domains.length && this.key === "all") card.querySelector(".sk-tag")?.setText(on ? "待归类" : "无领域标签");
+    card.toggleClass("is-on", on);
+    card.toggleClass("is-sel", this.selected.has(note.path));
+    button.setAttribute("aria-label", locate ? `定位到「${label}」` : label);
+    if (locate) button.removeAttribute("aria-pressed");
+    else button.setAttribute("aria-pressed", String(this.selected.has(note.path)));
+  }
+
+  refreshOn(): void {
+    const active = this.grid.doc.activeElement;
+    for (const path of this.selected) {
+      if (this.key !== "pending" && this.shelf.host.onBoard(path)) this.selected.delete(path);
+    }
+    if (this.showingSelected && this.matches.length !== this.selected.size) {
+      if (!this.selected.size) this.showingSelected = false;
+      this.filter(true);
+      this.focus();
+      return;
+    }
+    for (let i = 0; i < this.shown; i++) this.updateChoice(this.grid.children[i] as HTMLElement, this.matches[i]);
+    this.feedback();
+    if (active === this.place && this.place.disabled) this.focus();
+  }
+
+  private toggle(path: string, button: HTMLElement): void {
+    if (this.selected.has(path)) this.selected.delete(path);
+    else this.selected.add(path);
+    button.setAttribute("aria-pressed", String(this.selected.has(path)));
+    button.querySelector(".sk-card")?.toggleClass("is-sel", this.selected.has(path));
+    if (this.showingSelected) {
+      if (!this.selected.size) this.showingSelected = false;
+      this.filter(true);
+    } else this.feedback();
+  }
+
+  private feedback(): void {
+    const count = this.selected.size;
+    const pending = this.key === "pending";
+    const onlyOnBoard = this.matches.length > 0 && this.matches.every((n) => this.shelf.host.onBoard(n.path));
+    const single = !count && !pending && this.matches.length === 1;
+    this.hint.toggle(!count && !!this.matches.length);
+    const hint = onlyOnBoard ? "已在当前画板，点击卡片定位" : "点选多张，或直接拖到画板";
+    this.hint.setText(pending ? "这里汇总全库各画板上还没有领域标签的笔记" : hint);
+    this.chosen.toggle(!!count);
+    this.chosen.setText(this.showingSelected ? "返回结果" : `查看已选 ${count} 张`);
+    this.clear.toggle(!!count);
+    const locate = single && onlyOnBoard;
+    const action = locate ? "定位到卡片" : "放上画板";
+    if (this.place.getAttribute("aria-label") !== action) {
+      this.place.setAttribute("aria-label", action);
+      setIcon(this.place, locate ? "locate" : "square-plus");
+    }
+    if (pending) this.place.removeAttribute("aria-keyshortcuts");
+    else this.place.setAttribute("aria-keyshortcuts", "Enter");
+    this.place.toggle(!pending || (!!count && [...this.selected].some((p) => !this.shelf.host.onBoard(p))));
+    this.place.disabled = !count && !single;
+    this.organize.toggle(pending);
+    this.organize.disabled = !count;
+  }
+
+  private confirm(path?: string, place = false): void {
+    const paths = this.selected.size ? [...this.selected] : path ? [path] : [];
+    if (!paths.length) return;
+    if (this.key === "pending" && !place) this.shelf.host.organize(paths);
+    else {
+      const placed = this.shelf.host.drop(paths, this.target, this.key !== "all");
+      if (placed.length) this.shelf.revealDrop();
     }
   }
 
-  /** 文件夹在视图里的位置：换图层时用它把同一个屏幕位置换算过去。 */
-  private offset() {
-    const a = this.folder.el.getBoundingClientRect(), b = this.shelf.root.getBoundingClientRect();
-    return { x: a.left - b.left, y: a.top - b.top };
-  }
-
-  private fly(c: Fly, delay: number): void {
-    pose(c.el, above(c), T_RISE, delay);
-    c.t = window.setTimeout(() => {
-      const o = this.offset(), a = above(c);
-      this.shelf.layer.appendChild(c.el);
-      pose(c.el, { ...a, x: a.x + o.x, y: a.y + o.y }, 0);
-      void c.el.offsetWidth;
-      c.el.addClass("is-out");
-      pose(c.el, c.out, T_FLY, 0);
-    }, delay + T_RISE);
-  }
-
-  close(done: () => void): void {
-    this.closing = true;
-    const n = this.cards.length;
-    this.cards.forEach((c) => {
-      window.clearTimeout(c.t);
-      const delay = (n - c.order) * 10, a = above(c);
-      c.el.removeClass("is-sel");
-      if (c.el.parentElement === this.folder.cards) { pose(c.el, c.home, T_RISE, delay); return; }
-      const o = this.offset();
-      pose(c.el, { ...a, x: a.x + o.x, y: a.y + o.y }, T_FLY * 0.8, delay);
-      c.t = window.setTimeout(() => {
-        this.folder.cards.appendChild(c.el);
-        c.el.removeClass("is-out");
-        pose(c.el, a, 0);
-        void c.el.offsetWidth;
-        pose(c.el, c.home, T_RISE, 0);
-      }, delay + T_FLY * 0.8);
-    });
-    this.more?.remove();
-    window.setTimeout(() => { this.cards.forEach((c) => c.el.remove()); done(); }, n * 10 + T_FLY * 0.8 + T_RISE + 60);
-  }
-
-  /** 已经在画板上的卡：纸面压暗、影子收平，拖不动。 */
-  refreshOn(): void {
-    this.cards.forEach((c) => c.el.toggleClass("is-on", this.shelf.host.onBoard(c.path)));
-  }
-
-  /**
-   * 散开的卡：按下就选中（⇧/⌘ 加选），按住拖走；选中了几张就一起带走。
-   * 松手时指针在画板上就落下，不在就飞回原位。拖着的时候压暗层淡下去，好找落点。
-   */
-  private bindDrag(c: Fly): void {
-    const el = c.el;
-    el.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || this.closing || !el.hasClass("is-out") || el.hasClass("is-on")) return;
-      e.stopPropagation();
+  private searchKey(e: KeyboardEvent): void {
+    if (e.isComposing) return;
+    if (e.key === "ArrowDown" || e.key === "Enter" || e.key === "Tab") this.shelf.motion.stop();
+    if (e.key === "ArrowDown") {
       e.preventDefault();
-      const add = e.shiftKey || e.metaKey;
-      const wasSel = el.hasClass("is-sel");
-      if (!wasSel && !add) this.cards.forEach((o) => o.el.removeClass("is-sel"));
-      if (!wasSel) el.addClass("is-sel");
-      const group = [c, ...this.cards.filter((o) => o !== c && o.el.hasClass("is-sel") && !o.el.hasClass("is-on"))];
-      const root = this.shelf.root.getBoundingClientRect();
-      const grab = { x: e.clientX - root.left - c.out.x, y: e.clientY - root.top - c.out.y };
-      const tilt = tilter(el);
-      let moved = false, lastX = e.clientX, ended = false;
-      el.setPointerCapture(e.pointerId);
-      const move = (ev: PointerEvent) => {
-        if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 3) return;
-        if (!moved) { moved = true; this.shelf.dragging(true); group.forEach((g) => g.el.addClass("is-drag")); }
-        group.forEach((g, i) => pose(g.el, { x: ev.clientX - root.left - grab.x + i * 10, y: ev.clientY - root.top - grab.y + i * 8, r: 0, s: 1 }, 0));
-        tilt(ev.clientX - lastX);
-        lastX = ev.clientX;
-      };
-      const up = (ev: PointerEvent) => {
-        if (ended) return;
-        ended = true;
-        el.removeEventListener("pointermove", move);
-        el.removeEventListener("pointerup", up);
-        el.removeEventListener("pointercancel", up);
-        el.removeEventListener("lostpointercapture", up);
-        this.shelf.dragging(false);
-        if (!moved) {
-          if (wasSel && add) el.removeClass("is-sel");
-          else if (wasSel) { this.cards.forEach((o) => o !== c && o.el.removeClass("is-sel")); }
-          return;
+      this.grid.querySelector("button")?.focus();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (this.selected.size || this.matches.length === 1) this.confirm(this.matches[0]?.path);
+      else this.grid.querySelector("button")?.focus();
+    }
+  }
+
+  private gridKey(e: KeyboardEvent): void {
+    const button = (e.target as HTMLElement).closest<HTMLElement>(".sk-choice");
+    if (!button || e.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (!button.hasAttribute("aria-pressed")) button.click();
+      else {
+        this.confirm(button.dataset.path);
+        if (this.key.startsWith("domain:") && !button.hasAttribute("aria-pressed") && button.isConnected) {
+          let next = button.nextElementSibling;
+          while (next && !next.hasAttribute("aria-pressed")) next = next.nextElementSibling;
+          if (next instanceof HTMLElement) next.focus();
+          else this.focus();
         }
-        group.forEach((g) => { g.el.removeClass("is-drag", "is-sel"); resetTilt(g.el); });
-        if (ev.type === "pointerup" && this.shelf.overBoard(ev.clientX, ev.clientY)) {
-          this.shelf.host.drop(group.map((g) => g.path), ev.clientX - grab.x, ev.clientY - grab.y);
-          group.forEach((g) => { pose(g.el, g.out, 0); g.el.addClass("is-pop"); window.setTimeout(() => g.el.removeClass("is-pop"), 300); });
-          this.refreshOn();
-        } else group.forEach((g) => pose(g.el, g.out, 320));
+      }
+      return;
+    }
+    const index = Array.from(this.grid.children).indexOf(button);
+    const columns = this.grid.win.getComputedStyle(this.grid).gridTemplateColumns.split(" ").length;
+    const step: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns };
+    if (!(e.key in step)) return;
+    e.preventDefault();
+    const next = index + step[e.key];
+    if (next < 0) (this.showingSelected ? this.chosen : this.search).focus();
+    if (next >= this.shown) this.appendBatch();
+    (this.grid.children[next] as HTMLElement | undefined)?.focus();
+  }
+
+  private bindDrag(button: HTMLButtonElement, path: string): void {
+    let dragged = false;
+    button.onclick = (e) => {
+      if (dragged && e.detail) return;
+      if (button.hasAttribute("aria-pressed")) this.toggle(path, button);
+      else this.shelf.host.drop([path]);
+    };
+    button.onpointerdown = (e) => {
+      dragged = false;
+      if (e.button !== 0 || !button.hasAttribute("aria-pressed") || this.dragging) return;
+      this.shelf.motion.stop();
+      const card = button.querySelector<HTMLElement>(".sk-fly")!;
+      const r = card.getBoundingClientRect();
+      const grab: Point = [(e.clientX - r.left) * CARD_W / r.width, (e.clientY - r.top) * CARD_H / r.height];
+      const paths = this.selected.has(path) ? [path, ...[...this.selected].filter((p) => p !== path)] : [path];
+      const fresh = paths.filter((p) => !this.shelf.host.onBoard(p));
+      const target = (event: PointerEvent): DropTarget => ({ x: event.clientX, y: event.clientY, grab });
+      let hand: PaperHand | undefined;
+      button.setPointerCapture(e.pointerId);
+      button.onpointermove = (event) => {
+        if (!hand && Math.hypot(event.clientX - e.clientX, event.clientY - e.clientY) < 4) return;
+        if (!hand) {
+          dragged = this.dragging = true;
+          const papers = [card];
+          for (const other of paths.slice(1, 3)) {
+            const found = this.grid.querySelector<HTMLElement>(`.sk-choice[data-path="${CSS.escape(other)}"] .sk-fly`);
+            if (found) papers.push(found);
+          }
+          hand = new PaperHand(this.shelf.root, papers, grab);
+          this.shelf.dragging(true);
+        }
+        const folder = this.shelf.folderAt(event.clientX, event.clientY);
+        hand.move(event, 1, folder);
+        if (fresh.length && this.shelf.overBoard(event.clientX, event.clientY)) {
+          this.shelf.host.preview(fresh, target(event));
+        } else this.shelf.host.clearPreview();
       };
-      el.addEventListener("pointermove", move);
-      el.addEventListener("pointerup", up);
-      el.addEventListener("pointercancel", up);
-      el.addEventListener("lostpointercapture", up);
-    });
+      const finish = (event?: PointerEvent) => {
+        button.onpointermove = button.onpointerup = button.onpointercancel = button.onlostpointercapture = null;
+        this.cancelDrag = undefined;
+        if (!hand) return;
+        this.dragging = false;
+        const up = event?.type === "pointerup";
+        const domain = up ? this.shelf.folderAt(event.clientX, event.clientY)?.dataset.pile : undefined;
+        this.shelf.dragging(false);
+        if (domain) {
+          this.shelf.receive(domain, hand.lead);
+          hand.remove();
+          this.shelf.host.organize(paths, domain);
+        } else if (up && fresh.length && this.shelf.overBoard(event.clientX, event.clientY)) {
+          const placed = this.shelf.host.drop(fresh, target(event), true);
+          hand.release(placed.length ? placed : undefined);
+          if (placed.length) this.shelf.revealDrop();
+        } else if (event) hand.release();
+        else hand.remove();
+        if (this.refreshAfterDrag && this.grid.isConnected && this.shelf.isOpen()) {
+          this.refreshAfterDrag = false;
+          this.refresh();
+        }
+      };
+      this.cancelDrag = () => finish();
+      button.onpointerup = button.onpointercancel = button.onlostpointercapture = finish;
+    };
+  }
+
+  close(animate: boolean): void {
+    this.cancelDrag?.();
+    this.more.disconnect();
+    this.grid.onscroll = null;
+    if (animate && this.anchor) this.shelf.motion.fan(this.anchor, this, false);
+    this.shelf.dragging(false);
   }
 }

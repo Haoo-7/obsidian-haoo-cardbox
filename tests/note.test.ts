@@ -83,6 +83,17 @@ test("没有 MOC 标记的画板笔记读写后 data、head、tail 都相同", (
   assert.deepEqual(parseBoardNote(serializeBoardNote(parsed, "- [[韩德让]]")), parsed);
 });
 
+test("写回保留自动链接区到数据块之间的补充，边界异常时拒绝写入", () => {
+  const notes = "\r\n\r\n## 补充说明\r\n保留这段手写的文字。  \r\n";
+  const head = "<!-- skeuo:moc -->\n旧内容\n<!-- /skeuo:moc -->";
+  const data = withData(populatedBoard());
+  const written = serializeBoardNote(parseBoardNote(head + notes + data), "新内容");
+  assert.ok(written.includes("<!-- /skeuo:moc -->" + notes + data));
+  for (const invalid of ["<!-- skeuo:moc -->", "<!-- /skeuo:moc -->", head + head]) {
+    assert.throws(() => parseBoardNote(invalid + notes + data), BoardParseError);
+  }
+});
+
 test("没有数据块的普通笔记以全文作为手写区并使用空画板", () => {
   const text = "# 研究\n\n手写区";
   assert.deepEqual(parseBoardNote(text), { head: text, data: emptyBoard(), tail: "" });
@@ -92,6 +103,23 @@ test("只有 MOC 没有数据块时丢掉旧 MOC 正文", () => {
   assert.deepEqual(parseBoardNote("# 研究\n<!-- skeuo:moc -->\n旧内容\n<!-- /skeuo:moc -->"), {
     head: "# 研究\n", data: emptyBoard(), tail: "",
   });
+});
+
+test("已有画板的数据块缺失或不完整时抛出 BoardParseError", () => {
+  const head = "---\nskeuo-board: 1\n---\n# 研究\n\n";
+  const moc = "<!-- skeuo:moc -->\n- [[韩德让]]\n<!-- /skeuo:moc -->\n\n";
+  const data = withData(populatedBoard());
+  const missingEnd = data.replace(/%%$/, "");
+  for (const text of [
+    head + moc,
+    moc + "%%\n",
+    moc + missingEnd,
+    head + missingEnd,
+    head + moc + data.replace(/^%%/, ""),
+  ]) {
+    assert.throws(() => parseBoardNote(text), BoardParseError);
+    assert.throws(() => parseBoardNote(text.replaceAll("\n", "\r\n")), BoardParseError);
+  }
 });
 
 test("坏 JSON 抛出带中文说明的 BoardParseError", () => {
@@ -189,7 +217,7 @@ test("JSON 值或已知字段损坏时抛错，不静默丢弃内容", () => {
     { strokes: null }, { strokes: [null] },
     { strokes: [{ id: "p", points: [[1]] }] },
     { strokes: [{ id: "p", type: "unknown", points: [] }] },
-    { viewport: null }, { viewport: { x: 0, y: 0 } },
+    { viewport: null }, { viewport: { x: 0, y: 0 } }, { viewport: { x: 0, y: 0, zoom: 0 } },
   ]) {
     assert.throws(() => parseBoardNote(withData(data)), BoardParseError);
   }

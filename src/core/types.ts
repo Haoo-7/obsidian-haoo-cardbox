@@ -22,6 +22,8 @@ export interface Pile {
   name: string;
   count: number;
   cards: VaultNote[];
+  /** 待归类是画板引用的集合，和同名的真实领域分开。 */
+  pending?: boolean;
 }
 
 /** 卡片沿用 JSON Canvas 的字段，额外保留翻面、缺失状态和用户上的色。 */
@@ -80,6 +82,8 @@ export interface BoardData {
 /** 手写区和数据块之后的文字与画板数据分开保存。 */
 export interface ParsedBoardNote {
   head: string;
+  /** 自动链接区和画板数据之间的原文。 */
+  afterMoc?: string;
   data: BoardData;
   tail: string;
 }

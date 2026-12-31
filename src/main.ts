@@ -1,6 +1,7 @@
-import { App, FuzzySuggestModal, MarkdownView, Notice, Plugin, TFile, normalizePath } from "obsidian";
-import type { Pile, Swatch, VaultNote } from "./core";
-import { SWATCHES, buildPiles, newBoardNote } from "./core";
+import { App, FuzzySuggestModal, MarkdownView, Notice, Plugin, TFile, normalizePath, requireApiVersion } from "obsidian";
+import type { Menu, WorkspaceLeaf } from "obsidian";
+import type { BoardNode, Pile, Swatch, VaultNote } from "./core";
+import { SWATCHES, buildPiles, isBoardNote, newBoardNote, parseBoardNote } from "./core";
 import { Follow } from "./obsidian/follow";
 import { SettingsTab } from "./obsidian/settings";
 import { BoardView, VIEW_TYPE } from "./obsidian/view";
@@ -21,11 +22,14 @@ const DEFAULTS: Settings = { domainPrefix: "domain/", folderColor: null, folderC
 export default class HaooCardbox extends Plugin {
   settings: Settings = DEFAULTS;
   notes = new Map<string, VaultNote>();
-  /** 用户点了「用 Markdown 打开」的笔记：下一次打开它时不自动切成画板。 */
-  markdownOnce = new Set<string>();
+  /** 明确选择 Markdown 只影响当前分栏。 */
+  markdownMode = new WeakMap<WorkspaceLeaf, TFile>();
+  private references = new Map<TFile, Set<string>>();
   private excerpts = new Map<string, string>();
   private pileCache: Pile[] | null = null;
   private rebuildTimer = 0;
+  private shelfFrame = 0;
+  private domainEdits = Promise.resolve();
   private follow = new Follow(this);
 
   async onload() {
@@ -38,28 +42,59 @@ export default class HaooCardbox extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       this.rebuild();
-      this.app.workspace.getLeavesOfType("markdown").forEach((l) => this.maybeBoard(l.view as MarkdownView));
+      for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+        if (leaf.view instanceof MarkdownView) this.maybeBoard(leaf.view);
+      }
+      this.boards().forEach((v) => v.checkMissing());
       // 启动时 Obsidian 会给每篇笔记各发一次 create，等布局好了再听。
       this.registerEvent(this.app.vault.on("create", (f) => this.follow.create(f)));
     });
     this.registerEvent(this.app.metadataCache.on("resolved", () => this.scheduleRebuild()));
-    this.registerEvent(this.app.metadataCache.on("changed", (f, _data, cache) => {
+    this.registerEvent(this.app.metadataCache.on("changed", (f, data, cache) => {
       this.excerpts.delete(f.path);
-      // 画板笔记每挪一次卡就保存一次，它自己不是卡片，不用为它重建整个库的快照。
-      if (cache.frontmatter?.["skeuo-board"] && this.notes.get(f.path)?.isBoard) return;
+      if (isBoardNote(cache.frontmatter)) {
+        // 正在编辑的画板可能比刚写入的版本更新，直接用视图中的引用。
+        if (!this.boards().some((v) => v.file === f)) this.indexText(f, data);
+        if (this.notes.get(f.path)?.isBoard) return;
+      }
       this.scheduleRebuild();
     }));
     this.registerEvent(this.app.vault.on("delete", (f) => { this.excerpts.delete(f.path); this.follow.delete(f); this.scheduleRebuild(); }));
     this.registerEvent(this.app.vault.on("rename", (f, from) => { this.excerpts.delete(from); this.follow.rename(f, from); this.scheduleRebuild(); }));
-    this.registerEvent(this.app.workspace.on("file-open", () => {
-      const v = this.app.workspace.getActiveViewOfType(MarkdownView);
-      if (v) this.maybeBoard(v);
-    }));
+    // 同一分栏切换文件时，file-open 可能早于宿主最后一次激活 Markdown 视图。
+    let openFrame = 0;
+    const checkView = () => {
+      window.cancelAnimationFrame(openFrame);
+      openFrame = window.requestAnimationFrame(() => {
+        const v = this.app.workspace.getActiveViewOfType(MarkdownView);
+        if (v) this.maybeBoard(v);
+      });
+    };
+    this.registerEvent(this.app.workspace.on("file-open", checkView));
+    this.registerEvent(this.app.workspace.on("active-leaf-change", checkView));
+    this.register(() => {
+      window.cancelAnimationFrame(openFrame);
+      window.cancelAnimationFrame(this.shelfFrame);
+      window.clearTimeout(this.rebuildTimer);
+      this.references.clear();
+      this.follow.stop();
+    });
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file, _src, leaf) => {
-      if (!(file instanceof TFile) || !this.notes.get(file.path)?.isBoard || leaf?.view instanceof BoardView) return;
+      if (!(file instanceof TFile) || file.extension !== "md") return;
+      if (!this.isBoard(file)) {
+        this.addFileMenu(menu, [file]);
+        return;
+      }
+      if (leaf?.view instanceof BoardView) return;
       menu.addItem((i) => i.setTitle("用画板打开").setIcon("layout-dashboard").onClick(() => {
-        void (leaf ?? this.app.workspace.getLeaf()).setViewState({ type: VIEW_TYPE, state: { file: file.path } });
+        const target = leaf ?? this.app.workspace.getLeaf();
+        this.markdownMode.delete(target);
+        void target.setViewState({ type: VIEW_TYPE, state: { file: file.path } });
       }));
+    }));
+    this.registerEvent(this.app.workspace.on("files-menu", (menu, files) => {
+      const notes = files.filter((f): f is TFile => f instanceof TFile && f.extension === "md" && !this.isBoard(f));
+      if (notes.length) this.addFileMenu(menu, notes);
     }));
 
     // 换主题时，跟着主题走的文件夹颜色要换一遍。
@@ -69,11 +104,21 @@ export default class HaooCardbox extends Plugin {
     this.addCommand({ id: "new-board", name: "新建画板", callback: () => void this.newBoard() });
     this.addCommand({
       id: "add-card",
-      name: "把笔记放上画板",
+      name: "添加卡片（把笔记放上画板）",
       checkCallback: (checking) => {
         const v = this.app.workspace.getActiveViewOfType(BoardView);
-        if (!v) return false;
-        if (!checking) this.addCard(v);
+        if (!v?.ready) return false;
+        if (!checking) v.shelf.openAll();
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "send-to-board",
+      name: "添加卡片（将当前笔记添加到画板）…",
+      checkCallback: (checking) => {
+        const f = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
+        if (!f || this.isBoard(f)) return false;
+        if (!checking) this.chooseBoard([f]);
         return true;
       },
     });
@@ -82,21 +127,65 @@ export default class HaooCardbox extends Plugin {
       name: "把画板导出为 .canvas",
       checkCallback: (checking) => {
         const v = this.app.workspace.getActiveViewOfType(BoardView);
-        if (!v?.canvas.root.isShown()) return false;
+        if (!v?.ready) return false;
         if (!checking) void v.exportCanvas();
         return true;
       },
     });
   }
 
-  /** 带 skeuo-board 的笔记用 Markdown 打开时，自动换成画板视图。 */
+  boards(): BoardView[] {
+    return this.app.workspace.getLeavesOfType(VIEW_TYPE)
+      .map((leaf) => leaf.view).filter((v): v is BoardView => v instanceof BoardView);
+  }
+
+  isBoard(f: TFile): boolean {
+    return isBoardNote(this.app.metadataCache.getFileCache(f)?.frontmatter);
+  }
+
   private maybeBoard(v: MarkdownView): void {
     const f = v.file;
-    if (!f) return;
-    if (this.markdownOnce.delete(f.path)) return;
-    const fm = this.app.metadataCache.getFileCache(f)?.frontmatter;
-    if (!fm || !fm["skeuo-board"]) return;
+    if (!f || this.markdownMode.get(v.leaf) === f) return;
+    this.markdownMode.delete(v.leaf);
+    if (!this.isBoard(f)) return;
     void v.leaf.setViewState({ type: VIEW_TYPE, state: { file: f.path } });
+  }
+
+  private addFileMenu(menu: Menu, files: TFile[]): void {
+    const active = this.app.workspace.getActiveViewOfType(BoardView);
+    const title = active?.ready ? `添加到画板「${active.file?.basename}」` : "添加到画板…";
+    menu.addItem((i) => i.setTitle(title).setIcon("boxes").onClick(() => {
+      if (active?.ready) active.addNotes(files.map((f) => f.path));
+      else this.chooseBoard(files);
+    }));
+  }
+
+  private chooseBoard(files: TFile[]): void {
+    const candidates = this.app.vault.getMarkdownFiles().filter((f) => this.isBoard(f));
+    new BoardPicker(this.app, candidates, (f) => void this.sendToBoard(files, f)).open();
+  }
+
+  private async sendToBoard(files: TFile[], target: TFile | null): Promise<void> {
+    const { workspace, vault } = this.app;
+    try {
+      const board = target ?? await this.newBoard();
+      if (vault.getAbstractFileByPath(board.path) !== board || (target && !this.isBoard(target))) {
+        throw new Error("找不到目标画板");
+      }
+      let leaf = this.boards().find((v) => v.file === board)?.leaf;
+      if (!leaf) {
+        leaf = workspace.getLeaf("tab");
+        await leaf.setViewState({ type: VIEW_TYPE, state: { file: board.path }, active: true });
+      }
+      if (requireApiVersion("1.7.2")) await workspace.revealLeaf(leaf);
+      else workspace.setActiveLeaf(leaf, { focus: true });
+      if (!(leaf.view instanceof BoardView) || leaf.view.file !== board || !leaf.view.ready) {
+        throw new Error("请先检查目标画板能否正常打开。");
+      }
+      leaf.view.addNotes(files.map((f) => f.path));
+    } catch (e) {
+      new Notice(`无法添加到画板。${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   /** 设置里改了领域前缀：卡堆整个重算。 */
@@ -110,18 +199,70 @@ export default class HaooCardbox extends Plugin {
     window.clearTimeout(this.rebuildTimer);
     this.rebuildTimer = window.setTimeout(() => this.rebuild(), 300);
   }
+
+  /** 同一个库的分栏共用写入顺序，撤回等前一次批量归类完成再执行。 */
+  queueDomainEdit(edit: () => Promise<void>): void {
+    this.domainEdits = this.domainEdits.then(edit).catch((error: unknown) => {
+      new Notice(`归类操作失败：${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
   private rebuild(): void {
     this.notes = snapshot(this.app, this.settings.domainPrefix);
     this.pileCache = null;
-    this.app.workspace.getLeavesOfType(VIEW_TYPE).forEach((l) => (l.view as BoardView).notesChanged());
+    for (const f of this.references.keys()) {
+      if (!this.notes.get(f.path)?.isBoard || this.app.vault.getAbstractFileByPath(f.path) !== f) this.references.delete(f);
+    }
+    for (const note of this.notes.values()) {
+      if (!note.isBoard) continue;
+      const file = this.app.vault.getAbstractFileByPath(note.path);
+      if (!(file instanceof TFile) || this.references.has(file)) continue;
+      // 每块尚未打开的画板只读一次。读盘期间的编辑优先。
+      const pending = new Set<string>();
+      this.references.set(file, pending);
+      void this.app.vault.cachedRead(file).then((data) => {
+        if (this.references.get(file) === pending) this.indexText(file, data);
+      }).catch(() => {
+        if (this.references.get(file) === pending) this.references.delete(file);
+      });
+    }
+    this.boards().forEach((v) => v.notesChanged());
+  }
+
+  private indexText(file: TFile, text: string): void {
+    let nodes: BoardNode[];
+    try {
+      nodes = parseBoardNote(text).data.nodes;
+    } catch {
+      nodes = [];
+    }
+    this.indexBoard(file, nodes, true);
+  }
+
+  indexBoard(file: TFile, nodes: BoardNode[], background = false): void {
+    const previous = this.references.get(file);
+    // 文件可能在插件关闭期间恢复。是否存在由最新库快照判断。
+    const paths = new Set(nodes.map((n) => n.file));
+    this.references.set(file, paths);
+    if (previous?.size === paths.size && [...paths].every((p) => previous.has(p))) return;
+    this.pileCache = null;
+    // 初次加载可能有许多画板同时读完，只合并后台刷新，用户刚加的卡即时可见。
+    const refresh = () => this.boards().forEach((v) => v.shelf?.render());
+    window.cancelAnimationFrame(this.shelfFrame);
+    if (background) this.shelfFrame = window.requestAnimationFrame(refresh);
+    else refresh();
   }
 
   piles(): Pile[] {
-    return (this.pileCache ??= buildPiles([...this.notes.values()]));
+    if (!this.pileCache) {
+      const onBoards = new Set<string>();
+      for (const paths of this.references.values()) paths.forEach((path) => onBoards.add(path));
+      this.pileCache = buildPiles([...this.notes.values()], onBoards);
+    }
+    return this.pileCache;
   }
 
   swatch(pile: string): Swatch {
-    const dark = document.body.hasClass("theme-dark");
+    const dark = activeDocument.body.hasClass("theme-dark");
     const id = this.settings.folderColors[pile] ?? this.settings.folderColor ?? (dark ? "graphite" : "mist");
     return SWATCHES.find((s) => s.id === id) ?? SWATCHES[1];
   }
@@ -139,24 +280,16 @@ export default class HaooCardbox extends Plugin {
     this.repaint();
   }
   private repaint(): void {
-    this.app.workspace.getLeavesOfType(VIEW_TYPE).forEach((l) => (l.view as BoardView).shelf?.paint());
+    this.boards().forEach((v) => v.shelf?.paint());
   }
 
-  /** 卡片：带领域标签、本身不是画板的笔记。 */
+  /** 领域只影响归堆，所有普通笔记都可以直接放上画板。 */
   cards(): VaultNote[] {
-    return [...this.notes.values()].filter((n) => n.domains.length && !n.isBoard);
+    return [...this.notes.values()].filter((n) => !n.isBoard);
   }
-  /** 搜一篇笔记：放上画板、给缺失卡片重新指向都用它。 */
-  pick(placeholder: string, ok: (n: VaultNote) => boolean, choose: (n: VaultNote) => void, from = this.cards()): void {
-    new NotePicker(this.app, placeholder, from.filter(ok), choose).open();
-  }
-  addCard(v: BoardView, pile?: Pile): void {
-    const from = pile ? pile.cards.filter((n) => !n.isBoard) : this.cards();
-    this.pick(pile ? `在「${pile.name}」里搜索` : "搜索要放上画板的笔记", (n) => !v.canvas.has(n.path), (n) => v.canvas.addFiles([n.path], v.canvas.center()), from);
-  }
-  /** 一堆卡太多、散开放不下时：在这一堆里搜，选中的放到画板正中间。 */
-  pickFrom(view: BoardView, pile: Pile): void {
-    this.addCard(view, pile);
+
+  pick(placeholder: string, ok: (n: VaultNote) => boolean, choose: (n: VaultNote) => void): void {
+    new NotePicker(this.app, placeholder, this.cards().filter(ok), choose).open();
   }
 
   /** MOC 正文里的链接，按用户在 Obsidian 里的链接格式设置生成。 */
@@ -172,7 +305,7 @@ export default class HaooCardbox extends Plugin {
   }
 
   /** 新建一块画板：放在当前笔记所在的文件夹（按 Obsidian「新笔记的存放位置」设置），名字不重复。 */
-  async newBoard(): Promise<void> {
+  async newBoard(): Promise<TFile> {
     const from = this.app.workspace.getActiveFile()?.path ?? "";
     const dir = this.app.fileManager.getNewFileParent(from).path;
     let name = "未命名画板", i = 1;
@@ -181,6 +314,7 @@ export default class HaooCardbox extends Plugin {
     const f = await this.app.vault.create(at(name), newBoardNote(name));
     await this.app.workspace.getLeaf(true).setViewState({ type: VIEW_TYPE, state: { file: f.path }, active: true });
     new Notice(`新建了画板「${name}」`);
+    return f;
   }
 }
 
@@ -194,9 +328,19 @@ class NotePicker extends FuzzySuggestModal<VaultNote> {
     return this.items;
   }
   getItemText(n: VaultNote): string {
-    return `${n.title}  ·  ${n.domains.join(" · ")}`;
+    return [n.path.replace(/\.md$/u, ""), ...n.domains].join(" · ");
   }
   onChooseItem(n: VaultNote): void {
     this.choose(n);
   }
+}
+
+class BoardPicker extends FuzzySuggestModal<TFile | null> {
+  constructor(app: App, private files: TFile[], private choose: (file: TFile | null) => void) {
+    super(app);
+    this.setPlaceholder("选择要添加到的画板");
+  }
+  getItems() { return [...this.files, null]; }
+  getItemText(file: TFile | null) { return file ? file.path.replace(/\.md$/u, "") : "＋ 新建画板"; }
+  onChooseItem(file: TFile | null) { this.choose(file); }
 }

@@ -32,7 +32,7 @@ function isPoint(value: unknown): value is Point {
 }
 
 function isViewport(value: unknown): value is Viewport {
-  return isRecord(value) && hasNumbers(value, "x", "y", "zoom");
+  return isRecord(value) && hasNumbers(value, "x", "y") && isNumber(value.zoom) && value.zoom > 0;
 }
 
 function isNode(value: unknown): value is BoardNode {
@@ -142,13 +142,36 @@ export function isBoardNote(frontmatter: Record<string, unknown> | undefined): b
     && Boolean(frontmatter["skeuo-board"]);
 }
 
+/** 普通笔记可以单独包含 MOC 或代码示例，已有画板则必须有完整数据块。 */
+function hasIncompleteArchive(text: string, mocStart: number): boolean {
+  const hasMoc = mocStart >= 0 || text.includes(MOC_END);
+  const hasFence = /^[ \t]*```skeuo-board[ \t]*$/m.test(text);
+  if (!hasMoc && !hasFence) return false;
+  if (hasMoc && hasFence) return true;
+  // MOC 未闭合或其后还有内容时，回退空板会丢掉这部分原文。
+  if (mocStart >= 0 && !text.trimEnd().endsWith(MOC_END)) return true;
+
+  const frontmatter = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  return frontmatter !== null && /^skeuo-board[ \t]*:/m.test(frontmatter[1]);
+}
+
 /** 手写区和尾部逐字保留，只有 MOC 正文会在写回时重新生成。 */
 export function parseBoardNote(text: string): ParsedBoardNote {
   const block = DATA_BLOCK.exec(text);
   const beforeData = block ? text.slice(0, block.index) : text;
   const mocStart = beforeData.indexOf(MOC_START);
+  if (!block && hasIncompleteArchive(text, mocStart)) {
+    throw new BoardParseError("画板数据块缺失或不完整，无法读取。");
+  }
+  const mocEnd = beforeData.indexOf(MOC_END);
+  if ((mocStart < 0) !== (mocEnd < 0) || mocEnd < mocStart
+    || mocStart !== beforeData.lastIndexOf(MOC_START) || mocEnd !== beforeData.lastIndexOf(MOC_END)) {
+    throw new BoardParseError("画板的自动链接区标记不完整或重复，无法安全写回。");
+  }
+  const afterMoc = block && mocEnd >= 0 ? beforeData.slice(mocEnd + MOC_END.length) : "\n\n";
   return {
     head: mocStart < 0 ? beforeData : beforeData.slice(0, mocStart),
+    ...(afterMoc !== "\n\n" ? { afterMoc } : {}),
     data: block ? readData(block[1]) : emptyBoard(),
     tail: block ? text.slice(block.index + block[0].length) : "",
   };
@@ -158,7 +181,7 @@ export function parseBoardNote(text: string): ParsedBoardNote {
 export function serializeBoardNote(parsed: ParsedBoardNote, mocBody: string): string {
   const head = parsed.head.endsWith("\n") ? parsed.head : `${parsed.head}\n`;
   const block = `%%\n\`\`\`skeuo-board\n${JSON.stringify(parsed.data)}\n\`\`\`\n%%`;
-  return `${head}${MOC_START}\n${mocBody}\n${MOC_END}\n\n${block}${parsed.tail}`;
+  return `${head}${MOC_START}\n${mocBody}\n${MOC_END}${parsed.afterMoc ?? "\n\n"}${block}${parsed.tail}`;
 }
 
 /** 新画板笔记只包含画板标记、标题和可再次解析的空画板。 */

@@ -1,8 +1,9 @@
-import { App, FuzzySuggestModal, MarkdownView, Notice, Plugin, TFile, normalizePath, requireApiVersion } from "obsidian";
+import { App, FuzzySuggestModal, MarkdownView, Notice, Plugin, TFile, addIcon, removeIcon, requireApiVersion } from "obsidian";
 import type { Menu, WorkspaceLeaf } from "obsidian";
 import type { BoardNode, Pile, Swatch, VaultNote } from "./core";
-import { SWATCHES, buildPiles, folderDomain, isBoardNote, newBoardNote, parseBoardNote, validDomain } from "./core";
+import { SWATCHES, buildPiles, folderDomain, isBoardNote, parseBoardNote, validDomain } from "./core";
 import { Follow } from "./obsidian/follow";
+import { BOARD_ICON, BOARD_ICON_SVG, createBoardFile } from "./obsidian/new-board";
 import { SettingsTab } from "./obsidian/settings";
 import { BoardView, VIEW_TYPE } from "./obsidian/view";
 import { excerptOf, snapshot } from "./obsidian/vault";
@@ -113,7 +114,9 @@ export default class HaooCardbox extends Plugin {
     // 换主题时，跟着主题走的文件夹颜色要换一遍。
     this.registerEvent(this.app.workspace.on("css-change", () => this.repaint()));
 
-    this.addRibbonIcon("boxes", "新建画板", () => void this.newBoard());
+    addIcon(BOARD_ICON, BOARD_ICON_SVG);
+    this.register(() => removeIcon(BOARD_ICON));
+    this.addRibbonIcon(BOARD_ICON, "新建画板", () => void this.newBoard()).addClass("sk-new-board-icon");
     this.addCommand({ id: "new-board", name: "新建画板", callback: () => void this.newBoard() });
     this.addCommand({
       id: "add-card",
@@ -182,6 +185,7 @@ export default class HaooCardbox extends Plugin {
     const { workspace, vault } = this.app;
     try {
       const board = target ?? await this.newBoard();
+      if (!board) return;
       if (vault.getAbstractFileByPath(board.path) !== board || (target && !this.isBoard(target))) {
         throw new Error("找不到目标画板");
       }
@@ -355,16 +359,19 @@ export default class HaooCardbox extends Plugin {
   }
 
   /** 新建一块画板：放在当前笔记所在的文件夹（按 Obsidian「新笔记的存放位置」设置），名字不重复。 */
-  async newBoard(): Promise<TFile> {
-    const from = this.app.workspace.getActiveFile()?.path ?? "";
-    const dir = this.app.fileManager.getNewFileParent(from).path;
-    let name = "未命名画板", i = 1;
-    const at = (n: string) => normalizePath(`${dir === "/" ? "" : dir + "/"}${n}.md`);
-    while (this.app.vault.getAbstractFileByPath(at(name))) name = `未命名画板 ${++i}`;
-    const f = await this.app.vault.create(at(name), newBoardNote(name));
-    await this.app.workspace.getLeaf(true).setViewState({ type: VIEW_TYPE, state: { file: f.path }, active: true });
-    new Notice(`新建了画板「${name}」`);
-    return f;
+  async newBoard(): Promise<TFile | null> {
+    let file: TFile | undefined;
+    try {
+      file = await createBoardFile(this.app);
+      if (!file) return null;
+      await this.app.workspace.getLeaf(true).setViewState({ type: VIEW_TYPE, state: { file: file.path }, active: true });
+      new Notice(`新建了画板「${file.basename}」`);
+      return file;
+    } catch (error) {
+      const message = file ? `画板「${file.basename}」已创建，但无法打开` : "无法创建画板";
+      new Notice(`${message}。${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
   }
 }
 

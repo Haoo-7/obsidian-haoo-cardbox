@@ -26,6 +26,7 @@ export interface ShelfHost {
 }
 
 export class Shelf {
+  hideLiterature = false;
   readonly layer: HTMLElement;
   readonly motion: FolderMotion;
   private bar: HTMLElement;
@@ -372,10 +373,25 @@ export class Shelf {
 
   private colorMenu(pile: Pile, e: MouseEvent): void {
     const { name } = pile;
-    const m = new Menu(), cur = this.host.color(name);
-    SWATCHES.forEach((s) => m.addItem((i) => i.setTitle(s.name).setChecked(s.id === cur.id).onClick(() => this.host.setColor(name, s.id))));
+    const m = new Menu().setUseNativeMenu(false);
+    const cur = this.host.color(name);
+    const swatch = (color: Swatch, label = color.name) => {
+      const title = this.root.doc.createDocumentFragment();
+      const chip = title.createSpan({
+        cls: "sk-folder-swatch",
+        attr: { "aria-hidden": "true" },
+      });
+      paintFolder(chip, color);
+      title.createSpan({ text: label });
+      return title;
+    };
+    for (const color of SWATCHES) {
+      m.addItem((i) => i.setTitle(swatch(color)).setChecked(color.id === cur.id)
+        .onClick(() => this.host.setColor(name, color.id)));
+    }
     m.addSeparator();
-    m.addItem((i) => i.setTitle(`所有文件夹都用「${cur.name}」`).setIcon("palette").onClick(() => this.host.setDefaultColor(cur.id)));
+    const applyAll = swatch(cur, "应用到所有文件夹");
+    m.addItem((i) => i.setTitle(applyAll).onClick(() => this.host.setDefaultColor(cur.id)));
     if (!pile.count) {
       m.addSeparator();
       m.addItem((i) => i.setTitle("移除空卡堆").setIcon("trash-2").onClick(async () => {

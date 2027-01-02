@@ -1,19 +1,26 @@
 import { Notice, setIcon } from "obsidian";
-import { domainName, folderDomain, inkOf, splitTitle, validDomain } from "../core";
+import { domainName, folderDomain, inkOf, validDomain } from "../core";
 import type { Pile, Swatch, VaultNote } from "../core";
-import { pose } from "./card";
+import { makeCard, pose } from "./card";
 import { ease, reducedMotion, time } from "./motion";
 import { peekPose } from "./folder-motion";
 import type { Shelf } from "./shelf";
 
-// 实心背板与新建入口共用一条轮廓，左上角的页签和右侧平滑相接。
-const OUTLINE = "M0 18 C0 5 5 0 18 0 H57 C73 0 73 13 89 13 H172 C185 13 190 18 190 31 V120 C190 133 185 138 172 138 H18 C5 138 0 133 0 120 Z";
+// 夹口的轮廓、高光和虚线入口共用同一段右侧页签曲线。
+const RIM = "M0 32 Q0 18 14 18 H96 Q106 18 112 10 L118 3 Q121 0 128 0 H176 Q190 0 190 14";
 
 function shell(strip: HTMLElement, cls: string) {
   const el = strip.createDiv({ cls: "sk-folder-shell " + cls });
-  const back = el.createSvg("svg", { cls: "sk-f-back", attr: { viewBox: "0 0 190 138", "aria-hidden": "true" } });
-  back.createSvg("path", { attr: { d: OUTLINE } });
+  const back = el.createSvg("svg", { cls: "sk-f-back", attr: { viewBox: "0 0 190 140", "aria-hidden": "true" } });
+  if (cls === "sk-new-folder") {
+    back.createSvg("path", { attr: { d: RIM + " V126 Q190 140 176 140 H14 Q0 140 0 126 Z" } });
+  } else {
+    back.createSvg("rect", { attr: { width: 190, height: 140, rx: 14 } });
+  }
   const front = el.createDiv({ cls: "sk-f-front" });
+  front.style.setProperty("--sk-pocket", `path("${RIM} V140 H0 Z")`);
+  const rim = front.createSvg("svg", { cls: "sk-f-rim", attr: { viewBox: "0 0 190 34", "aria-hidden": "true" } });
+  rim.createSvg("path", { attr: { d: RIM } });
   const button = el.createEl("button", { cls: "sk-folder-hit", attr: { type: "button" } });
   return { el, front, button };
 }
@@ -23,15 +30,14 @@ export function paintFolder(el: HTMLElement, swatch: Swatch): void {
   el.dataset.ink = inkOf(swatch.hex);
 }
 
-/** 缩略图仍是这篇笔记。封面加载期间和图片失效时露出原卡的纸色与标题。 */
-function thumbnail(parent: HTMLElement, note: VaultNote): HTMLElement {
-  const card = parent.createDiv({ cls: "sk-card sk-peek" });
-  card.dataset.path = note.path;
-  card.dataset.type = note.type;
-  const face = card.createDiv({ cls: "sk-thumbnail" });
-  face.createSpan({ cls: "sk-title", text: splitTitle(note.title).title });
+/** 夹内与摊开共用纸卡。只有图片加载成功后才盖住纸面。 */
+function previewCard(note: VaultNote, pile: Pile): HTMLElement {
+  const card = makeCard(note, note.path, pile.pending ? undefined : pile.name);
+  card.addClass("sk-peek");
   if (note.cover) {
-    const image = face.createEl("img", { attr: { alt: "", loading: "lazy", decoding: "async" } });
+    const face = card.querySelector<HTMLElement>(".sk-front")!;
+    const image = face.createEl("img", { cls: "sk-cover", attr: { alt: "", loading: "lazy", decoding: "async" } });
+    image.onload = () => image.addClass("is-loaded");
     image.onerror = () => image.remove();
     image.src = note.cover;
   }
@@ -119,15 +125,14 @@ export class Folder {
     let delay = 0;
     this.peeks = notes.map((note, i) => {
       const previous = old.get(note.path);
-      const same = previous && previous.note.cover === note.cover && previous.note.type === note.type
-        && previous.note.title === note.title;
-      const card = same ? previous.el : thumbnail(this.cards, note);
+      const same = previous && (previous.note === note || JSON.stringify(previous.note) === JSON.stringify(note));
+      const card = same ? previous.el : previewCard(note, pile);
       if (same) old.delete(note.path);
       if (this.cards.children[i] !== card) this.cards.insertBefore(card, this.cards.children[i] ?? null);
       pose(card, peekPose(i, notes.length));
       if (!previous && animate) {
         // 拖入后鼠标常停在夹面上。此时卡片落点更高，仍要从前片下方升起。
-        const start = this.el.matches(":hover, :has(:focus-visible)") ? "0 68px" : "0 54px";
+        const start = this.el.matches(":hover, :has(:focus-visible)") ? "0 96px" : "0 78px";
         card.animate([{ translate: start }, { translate: "0 0" }],
           { duration: time.fan - (notes.length - 1) * 30, delay, fill: "backwards", easing: ease.paper });
         delay += 30;
@@ -249,7 +254,7 @@ export class NewFolder {
     const fade = controls.animate([{ opacity: 1 }, { opacity: 0 }], { duration: time.exit });
     fade.onfinish = fade.oncancel = () => controls.remove();
     const settle = { duration: time.turn, delay: 40, easing: ease.paper, fill: "backwards" } as const;
-    front.animate([{ height: "95px" }, { height: "76px" }], settle);
+    front.animate([{ height: "113px" }, { height: "104px" }], settle);
     folder.querySelector(".sk-f-name")?.animate([{ transform: "translate(10px,-35px)" }, { transform: "none" }], settle);
     folder.querySelector(".sk-f-count")?.animate([{ opacity: 0, filter: "blur(2px)" }, { opacity: 1, filter: "blur(0)" }],
       { duration: time.exit, delay: 280, fill: "backwards" });

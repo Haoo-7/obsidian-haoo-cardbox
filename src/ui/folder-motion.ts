@@ -4,7 +4,7 @@ import { ease, reducedMotion, time } from "./motion";
 import type { FolderAnimation } from "./motion";
 import type { Spread } from "./spread";
 
-const PEEK_SCALE = 88 / CARD_W;
+const PEEK_SCALE = 100 / CARD_W;
 const staggerEase = "cubic-bezier(.2,.8,.2,1)";
 const quickDelay = time.fan - time.spread;
 const flightTiming = {
@@ -13,11 +13,11 @@ const flightTiming = {
   fold: { rise: time.press, travel: time.turn - time.press, step: 8, maxDelay: quickDelay, start: ease.smooth, glide: ease.out },
 };
 
-/** 190 × 138 的夹口里，先居中，再左右让位，第三张压在最前面。 */
+/** 按纸卡原比例叠放，右侧的纸卡避开凸起的夹口。 */
 const PEEKS = [
-  [{ x: 49, y: 20, r: -2 }],
-  [{ x: 23, y: 22, r: -5 }, { x: 78, y: 19, r: 4 }],
-  [{ x: 6, y: 25, r: -6 }, { x: 95, y: 25, r: 6 }, { x: 50, y: 20, r: -1 }],
+  [{ x: 45, y: 1, r: -2 }],
+  [{ x: 19, y: 6, r: -5 }, { x: 69, y: -4, r: 5 }],
+  [{ x: 9, y: 8, r: -6 }, { x: 44, y: -4, r: 1.5 }, { x: 82, y: -5, r: 7 }],
 ];
 
 export function peekPose(i: number, count: number) {
@@ -128,12 +128,12 @@ export class FolderMotion {
       paper.animate([
         { transform: paperTransform(source, root), easing: ease.out },
         { transform: at(34, -46, -4, .74), offset: .34, easing: ease.smooth },
-        { transform: at(51, 74, 1, PEEK_SCALE) },
+        { transform: at(45, 68, 1, PEEK_SCALE) },
       ], { duration: time.turn, fill: "both" }),
       copy.animate([
         { height: front.win.getComputedStyle(front).height },
-        { height: "65px", offset: .45 },
-        { height: anchor.matches(":hover:not(.is-empty), .is-open") ? "69px" : "76px" },
+        { height: "93px", offset: .45 },
+        { height: anchor.matches(":hover:not(.is-empty), .is-open") ? "97px" : "104px" },
       ], { duration: time.turn, easing: ease.out, fill: "both" }),
     ];
     anchor.addClass("is-receiving");
@@ -205,18 +205,16 @@ export class FolderMotion {
       if (index >= 0) {
         visible.add(card.dataset.path!);
         (clipped ? parent : paper).style.zIndex = String(index + 1);
-        // 在夹口内显示封面，越过前片后换成可阅读的纸面，收回时反向播放。
-        const face = paper.appendChild(peeks[index].firstElementChild!.cloneNode(true) as HTMLElement);
-        const surface = paper.querySelector<HTMLElement>(".sk-in")!;
-        const swapDelay = outgoing ? delay : delay + duration - rise;
-        const swap = {
-          duration: rise, delay: swapDelay, endDelay: Math.max(0, total - swapDelay - rise),
-          direction: outgoing ? "normal" : "reverse", fill: "both",
-        } as const;
-        animations.push(
-          face.animate([{ opacity: 1, height: "140px" }, { opacity: 0, height: CARD_H + "px" }], { ...swap, easing: glide }),
-          surface.animate([{ opacity: 0 }, { opacity: 1, offset: .4 }, { opacity: 1 }], swap),
-        );
+        // 普通纸卡全程用同一张正面，只在越过夹口时淡入淡出图片。
+        const cover = peeks[index].querySelector(".sk-cover.is-loaded");
+        if (cover) {
+          const image = paper.querySelector(".sk-front")!.appendChild(cover.cloneNode(true) as HTMLImageElement);
+          const swapDelay = outgoing ? delay : delay + duration - rise;
+          animations.push(image.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: rise, delay: swapDelay, endDelay: Math.max(0, total - swapDelay - rise),
+            direction: outgoing ? "normal" : "reverse", fill: "both", easing: glide,
+          }));
+        }
       }
       if (clipped) {
         // 按屏幕坐标裁切，边界跟随第二段飞行收紧，交接给网格时不会盖住工具条或突然切掉半张纸。
@@ -244,7 +242,7 @@ export class FolderMotion {
     });
     animations.push(copy.animate([
       { height: front.win.getComputedStyle(front).height },
-      { height: outgoing || anchor.matches(":hover") ? "69px" : "76px" },
+      { height: outgoing || anchor.matches(":hover") ? "97px" : "104px" },
     ], { duration: time.move, endDelay: total - time.move, easing: ease.out, fill: "both" }));
     anchor.addClass("is-flying");
     buttons.forEach((b) => b.addClass("is-flying"));

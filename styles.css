@@ -1,9 +1,9 @@
 /* 拟物卡片盒。类名都带 sk- 前缀，免得和 Obsidian 或别的插件撞。颜色跟着 Obsidian 主题走（body.theme-dark）。 */
-.sk-view {
+.sk-view, .sk-new-board, .sk-new-board-icon {
   --sk-action: #29517d;
   --sk-action-text: #fff;
 }
-.theme-dark .sk-view {
+.theme-dark :is(.sk-view, .sk-new-board, .sk-new-board-icon) {
   --sk-action: #a2c4e9;
   --sk-action-text: #162638;
 }
@@ -627,3 +627,64 @@
   }
   .sk-view .sk-in, .sk-view .sk-i-tool:enabled:active svg { translate: none; rotate: none; scale: none; }
 }
+
+/* 新建画板：页签和夹面共用底色。 */
+.side-dock-ribbon-action.sk-new-board-icon,
+.sk-new-board-icon.clickable-icon { color: var(--sk-action); }
+.modal.sk-new-board {
+  --sk-tab: #eff6fd;
+  width: min(332px, calc(100vw - 40px));
+  padding: 32px 24px 24px;
+  margin-top: 30px;
+  overflow: visible;
+  border-radius: 0 14px 14px 14px;
+  border: 1px solid var(--background-primary);
+  background: linear-gradient(var(--sk-tab), var(--background-primary) 55%);
+  box-shadow: 0 14px 34px -9px #25314042, 0 2px 5px #25314016, 0 0 0 1px #26364416;
+}
+.theme-dark .modal.sk-new-board { --sk-tab: #2a394a; }
+.modal.sk-new-board > :is(.modal-close-button, .modal-header-button) { display: none; }
+.sk-new-board .modal-header {
+  position: absolute;
+  top: -31px;
+  left: -1px;
+  margin: 0;
+  padding: 0 18px;
+  background: var(--sk-tab);
+  border-radius: 12px 16px 0 0;
+}
+.sk-new-board .modal-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 41px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.sk-new-board .modal-title svg { display: block; width: 20px; height: 20px; color: var(--sk-action); }
+.sk-new-board .modal-content { overflow: visible; padding: 0; }
+.sk-new-board input[type="text"] {
+  width: 100%;
+  height: 40px;
+  padding: 0 10px;
+  font-size: 14px;
+  border-radius: 7px;
+}
+.sk-new-board input[type="text"]:focus {
+  border-color: var(--sk-action);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sk-action) 13%, transparent);
+}
+.sk-board-error:not(:empty) { color: var(--text-error); font-size: 13px; margin-top: 8px; }
+.sk-board-actions { display: flex; justify-content: space-between; margin-top: 22px; }
+.sk-board-actions button {
+  background: transparent;
+  box-shadow: none;
+  height: 34px;
+  padding: 0 14px;
+  font-size: 14px;
+  border-radius: 7px;
+}
+.sk-board-actions button:hover { background: var(--background-modifier-hover); }
+.sk-board-actions button[type="submit"] { width: 110px; background: var(--sk-action); color: var(--sk-action-text); }
+.sk-board-actions button[type="submit"]:hover { filter: brightness(1.1); }

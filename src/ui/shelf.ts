@@ -375,13 +375,14 @@ export class Shelf {
     const { name } = pile;
     const m = new Menu().setUseNativeMenu(false);
     const cur = this.host.color(name);
-    const swatch = (color: Swatch) => {
+    const swatch = (color: Swatch, label = color.name) => {
       const title = this.root.doc.createDocumentFragment();
       const chip = title.createSpan({
         cls: "sk-folder-swatch",
-        attr: { role: "img", "aria-label": color.name, title: color.name },
+        attr: { "aria-hidden": "true" },
       });
-      chip.style.backgroundColor = color.hex;
+      paintFolder(chip, color);
+      title.createSpan({ text: label });
       return title;
     };
     for (const color of SWATCHES) {
@@ -389,8 +390,7 @@ export class Shelf {
         .onClick(() => this.host.setColor(name, color.id)));
     }
     m.addSeparator();
-    const applyAll = swatch(cur);
-    applyAll.createSpan({ text: "应用到所有文件夹" });
+    const applyAll = swatch(cur, "应用到所有文件夹");
     m.addItem((i) => i.setTitle(applyAll).onClick(() => this.host.setDefaultColor(cur.id)));
     if (!pile.count) {
       m.addSeparator();

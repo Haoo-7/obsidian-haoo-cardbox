@@ -17,6 +17,7 @@ export class Spread {
   private target?: DropTarget;
   private scope: HTMLSelectElement;
   private search: HTMLInputElement;
+  private literature: HTMLButtonElement;
   private grid: HTMLElement;
   private gridMotion: GridMotion;
   private more: IntersectionObserver;
@@ -52,6 +53,13 @@ export class Spread {
     });
     this.search.oninput = () => this.filter();
     this.search.onkeydown = (e) => this.searchKey(e);
+    this.literature = header.createEl("button", { cls: "clickable-icon sk-literature", attr: { type: "button" } });
+    this.literature.onclick = () => {
+      shelf.hideLiterature = !shelf.hideLiterature;
+      this.updateLiteratureButton();
+      this.filter();
+    };
+    this.updateLiteratureButton();
     this.count = header.createSpan({ cls: "sk-match-count", attr: { "aria-live": "polite" } });
     const close = header.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "收起卡堆", "aria-keyshortcuts": "Escape" } });
     setIcon(close, "x");
@@ -95,6 +103,13 @@ export class Spread {
     });
     setIcon(this.organize, "folder-input");
     this.organize.onclick = () => shelf.host.organize([...this.selected]);
+  }
+
+  private updateLiteratureButton(): void {
+    const hidden = this.shelf.hideLiterature;
+    this.literature.setAttribute("aria-label", hidden ? "显示文献笔记" : "隐藏文献笔记");
+    this.literature.setAttribute("aria-pressed", String(hidden));
+    setIcon(this.literature, hidden ? "eye-off" : "book-open");
   }
 
   open(pile?: Pile, target?: DropTarget): void {
@@ -164,7 +179,11 @@ export class Spread {
     const previous = this.matches;
     const pile = this.shelf.host.piles().find((p) => pileKey(p) === this.key);
     const all = this.shelf.host.cards();
-    const cards = this.showingSelected ? all.filter((n) => this.selected.has(n.path)) : pile?.cards ?? all;
+    const scope = pile?.cards ?? all;
+    let cards = scope;
+    if (this.showingSelected) cards = all.filter((n) => this.selected.has(n.path));
+    else if (this.shelf.hideLiterature) cards = scope.filter((n) => n.type !== "literature");
+    this.literature.toggle(!this.showingSelected);
     this.search.parentElement?.toggle(!this.showingSelected);
     this.scope.toggle(!this.showingSelected);
     const query = this.showingSelected ? "" : this.search.value.trim();
@@ -202,7 +221,8 @@ export class Spread {
     } else {
       const empty = this.grid.createDiv({ cls: "sk-no-match" });
       const hint = pile ? "切换到「全部笔记」，把卡片拖到下方文件夹即可归入。" : "写好一篇笔记后，就可以把它放上画板。";
-      empty.createSpan({ text: query ? "没有匹配的笔记" : hint });
+      if (!cards.length && scope.length) empty.createSpan({ text: "此范围内只有文献笔记，已全部隐藏" });
+      else empty.createSpan({ text: query ? "没有匹配的笔记" : hint });
       if (query && pile) {
         const reset = empty.createEl("button", { text: "在全部笔记中搜索" });
         reset.onclick = () => {

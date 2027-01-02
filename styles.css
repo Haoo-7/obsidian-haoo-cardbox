@@ -303,6 +303,11 @@
 .sk-picker-field input[type="search"]::placeholder, .sk-destination input[type="search"]::placeholder { color: var(--text-muted); opacity: 1; }
 .sk-picker-field input[type="search"]:focus { box-shadow: 0 0 0 1.5px var(--sk-sel); }
 .sk-picker-head .clickable-icon { margin-left: auto; width: 30px; height: 30px; flex: none; }
+.sk-picker-head .sk-literature { margin-left: 0; }
+.sk-picker-head .sk-literature[aria-pressed="true"] {
+  color: var(--sk-sel);
+  background: color-mix(in srgb, var(--sk-sel) 15%, transparent);
+}
 .sk-match-count, .sk-picker-hint { font-size: var(--font-ui-small); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .sk-picker-foot { min-height: 54px; justify-content: flex-end; border-top: 1px solid var(--background-modifier-border); }
 .sk-picker-hint, .sk-picker-foot .sk-choice-clear { margin-right: auto; }
@@ -588,6 +593,15 @@
 .sk-view .sk-i-dot.is-active { box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 3.5px var(--text-normal); }
 
 /* ── 卡片颜色：右键卡片后弹在指针旁边的一条色卡 ── */
+.sk-folder-swatch {
+  display: inline-block;
+  width: 112px;
+  height: 18px;
+  vertical-align: middle;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-normal) 20%, transparent);
+}
+.sk-folder-swatch:not(:only-child) { width: 18px; margin-right: 8px; }
 .sk-palette {
   position: absolute; z-index: 6;
   display: flex; align-items: center; gap: 7px; padding: 7px 9px;
